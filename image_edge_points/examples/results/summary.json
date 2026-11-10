@@ -1,0 +1,21 @@
+{
+  "image": "examples/demo.png",
+  "width": 600,
+  "height": 400,
+  "coordinate_system": "pixels; origin top-left; x right; y down",
+  "total_points": 80,
+  "outlines": [
+    {
+      "outline_id": 0,
+      "point_count": 40,
+      "perimeter_pixels": 880.0,
+      "area_pixels": 48000.0
+    },
+    {
+      "outline_id": 1,
+      "point_count": 40,
+      "perimeter_pixels": 661.7544007200504,
+      "area_pixels": 31134.0
+    }
+  ]
+}
