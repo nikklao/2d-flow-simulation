@@ -4,7 +4,7 @@ import shutil
 import re
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-JOBS_ROOT = PROJECT_ROOT / "data" / "jobs"
+JOBS_ROOT = PROJECT_ROOT / "data" / "job"
 
 def prepare_job(csv_path, job_id):
     """Copy a points CSV into a safe job folder and create output folders."""
