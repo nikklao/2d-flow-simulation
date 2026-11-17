@@ -1,0 +1,13 @@
+# Local environments, caches, and computer settings
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.vscode/
+.DS_Store
+.env
+.env.*
+
+# Generated exports
+/output/
+/milestone_submission/output/

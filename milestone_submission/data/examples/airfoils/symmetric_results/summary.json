@@ -1,0 +1,21 @@
+{
+  "image": "milestone_submission/data/examples/airfoils/symmetric.png",
+  "width": 1160,
+  "height": 360,
+  "coordinate_system": "pixels; origin top-left; x right; y down",
+  "total_points": 400,
+  "trailing_edge_direction": "right",
+  "outlines": [
+    {
+      "outline_id": 0,
+      "point_count": 400,
+      "trailing_edge": {
+        "point_id": 0,
+        "x": 1080.0,
+        "y": 180.0
+      },
+      "perimeter_pixels": 2108.783837971573,
+      "area_pixels": 81762.0
+    }
+  ]
+}
