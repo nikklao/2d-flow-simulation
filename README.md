@@ -18,6 +18,10 @@ python -m pip install -r requirements.txt
 On Windows, use `py -3.12 -m venv .venv`, then activate with
 `.venv\Scripts\activate` instead. In VS Code, select the `.venv` interpreter.
 
+## Make sure you have the following packages intsalled:
+   ### cv2
+
+
 ## Run the GUI
 
 ```bash
