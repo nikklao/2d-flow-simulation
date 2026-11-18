@@ -1,9 +1,8 @@
 # Airfoil edge points
 
-A standalone image-to-points component for a course milestone. Open a filled
-silhouette, preview evenly spaced points along its outline, and export coordinates
-and images. This repository does not include the team project's mesh generator
-or CFD solver.
+A standalone image-to-points and meshing component for the course milestone. Open a filled
+silhouette, preview evenly spaced points along its outline, and export coordinates, 
+images and the mesh. This repository does not include the project's CFD solver.
 
 ## Setup
 
@@ -25,8 +24,8 @@ On Windows, use `py -3.12 -m venv .venv`, then activate with
 python milestone_submission/app/main.py
 ```
 
-1. Click **Open image** and choose a filled silhouette. Sample airfoils are in
-   `milestone_submission/data/examples/airfoils/`.
+1. Click **Open image** and choose a filled silhouette. Sample images are in
+   `milestone_submission/data/examples/`.
 2. Use the slider to choose the number of points per outline.
 3. Select the trailing-edge direction: right, left, up, or down.
 4. Click **Save results** and choose an output folder.

@@ -1,36 +1,12 @@
-"""Mesh the points from edge_points() into a one tetrahedron thick AERO-F compatible .top file.
+"""mesh the points from edge_points() into a one tetrahedron thick AERO-F compatible .top file
 
-The input is an (n, 2) array of outline points from edge_points(), with y increasing downward,
-ordered along the outline, with point 0 at the trailing edge (the direction chosen by the user).
+the input is an (n, 2) array of outline points from edge_points(), with y increasing downward,
+ordered along the outline, with point 0 at the trailing edge (the direction chosen by the user)
 
-Our conventions/assumptions
-    • the body is scaled to a unit chord with the trailing edge at the origin,
-      so for a tail-right body it spans x in [-1, 0]
-    • the mesh itself spans `radius` chords around the body
-    • input y coordinates are flipped so y increases upward
-    • wall element size = average spacing of the points; z thickness = same
-        • this means the mesh resolution is controlled by
-          the number of points in the extracted curve
-    • the free stream runs in +x, so the inlet is the half of the far-field
-      circle with x below the body's center, the outlet the half above
-
-AERO-F conventions (output .top file, copied from the reference 2DNaca.top)
-    • node and element ids are 1-based; element ids are unique over the whole
-      file (each surface set continues the count after the fluid elements)
-    • element type 5 = tetrahedron (4 nodes), type 4 = triangle (3 nodes)
-    • boundary triangles are oriented so their normal points into the fluid
-    • SlipFixedSurface_1 = the two z-planes. AERO-F is a 3D code; a mesh one
-      element thick with slip walls (no flow through, no viscous stress) on
-      both z-faces behaves as a 2D simulation
-    • StickMovingSurface_2 = body, no-slip wall. "Moving" is AERO-F's label
-      for a surface that can be coupled to a structure; the body does not
-      actually move here, but AERO-F only reports forces on Moving surfaces
-    • OutletFixedSurface_3 = downstream half of the far-field circle,
-      InletFixedSurface_4 = upstream half
+conventions and assumptions are listed at the bottom of the file
 """
 import gmsh
 import numpy as np
-
 
 def mesh(points, out, radius=20.0, size_far=2.0, thickness=None, view=False):
     """generate a mesh from the extracted curve as a .top file"""
@@ -162,3 +138,30 @@ def mesh(points, out, radius=20.0, size_far=2.0, thickness=None, view=False):
                 e += 1
                 f.write(f"{e} 4 {t[0]} {t[1]} {t[2]}\n")
     return X, T, plane, pts
+
+"""
+Our conventions/assumptions
+    • the body is scaled to a unit chord with the trailing edge at the origin,
+      so for a tail-right body it spans x in [-1, 0]
+    • the mesh itself spans `radius` chords around the body
+    • input y coordinates are flipped so y increases upward
+    • wall element size = average spacing of the points; z thickness = same
+        • this means the mesh resolution is controlled by
+          the number of points in the extracted curve
+    • the free stream runs in +x, so the inlet is the half of the far-field
+      circle with x below the body's center, the outlet the half above
+
+AERO-F conventions (output .top file, taken from reference .top files and documentation)
+    • node and element ids start at 1; element ids are unique over the whole
+      file (each surface set continues the count after the fluid elements)
+    • element type 5 = tetrahedron (4 nodes), type 4 = triangle (3 nodes)
+    • boundary triangles must be oriented so their normal points into the fluid
+    • SlipFixedSurface_1 = the two z-planes. AERO-F is a 3D code; a mesh one
+      element thick with slip walls (no flow through, no viscous stress) on
+      both z-faces behaves as a 2D simulation
+    • StickMovingSurface_2 = body, no-slip wall. "Moving" is AERO-F's term
+      for a surface that can be coupled to a structure; the body does not
+      actually move here, but AERO-F only reports forces on Moving surfaces
+    • OutletFixedSurface_3 = downstream half of the far-field circle,
+      InletFixedSurface_4 = upstream half
+"""
