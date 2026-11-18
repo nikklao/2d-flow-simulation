@@ -5,11 +5,12 @@ import sys
 import cv2
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QFileDialog, QHBoxLayout, QLabel, QMainWindow,
-    QMessageBox, QPushButton, QSlider, QVBoxLayout, QWidget,
+    QApplication, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLabel,
+    QMainWindow, QMessageBox, QPushButton, QSlider, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from .edge_points_preview import PreviewWidget
+from .mesh_preview import MeshWidget
 from ..processing.edge_points import extract_points, load_image, make_summary, save_results as export_results
 
 
@@ -29,9 +30,11 @@ class EdgePointsApp(QMainWindow):
         self.include_holes = include_holes
         self.trailing_edge = trailing_edge
         self.image_path = None
-        self.image = None
+        self.source_image = None # image loaded by user
+        self.image = None # mirror of image if "Flip" is checked
         self.mask = None
         self.boundaries = []
+        self.saved_to = None
         self.setWindowTitle('Image Edge Points')
         self.resize(960, 720)
         self.setMinimumSize(720, 480)
@@ -56,6 +59,13 @@ class EdgePointsApp(QMainWindow):
             QSlider::handle:horizontal {
                 width: 16px; margin: -5px 0; background: #2563eb; border-radius: 8px;
             }
+            QCheckBox { color: #243142; }
+            QTabWidget::pane { border: 1px solid #cbd2dc; }
+            QTabBar::tab {
+                color: #243142; background: #e4e8ee; border: 1px solid #cbd2dc;
+                border-bottom: none; border-radius: 4px 4px 0 0; padding: 6px 14px; margin-right: 2px;
+            }
+            QTabBar::tab:selected { background: white; }
         ''')
 
     def create_widgets(self, count):
@@ -72,14 +82,22 @@ class EdgePointsApp(QMainWindow):
         self.save_button = QPushButton('Save results…')
         self.save_button.clicked.connect(self.save_results)
         self.save_button.setEnabled(False)
+        self.mesh_button = QPushButton('Mesh')
+        self.mesh_button.clicked.connect(self.mesh_results)
+        self.mesh_button.setEnabled(False)
         toolbar.addWidget(self.open_button)
         toolbar.addWidget(self.save_button)
+        toolbar.addWidget(self.mesh_button)
         toolbar.addSpacing(16)
         toolbar.addWidget(QLabel('Trailing edge:'))
         self.direction = QComboBox()
         self.direction.addItems(['right', 'left', 'up', 'down'])
         self.direction.setCurrentText(self.trailing_edge)
         toolbar.addWidget(self.direction)
+        toolbar.addSpacing(16)
+        self.flip = QCheckBox('Flip horizontally')
+        self.flip.setToolTip('Mirror the image left-right so the flow runs from left to right')
+        toolbar.addWidget(self.flip)
         toolbar.addStretch()
         layout.addLayout(toolbar)
         self.filename = QLabel('Choose a silhouette image to begin.')
@@ -101,7 +119,11 @@ class EdgePointsApp(QMainWindow):
         layout.addLayout(controls)
         layout.addWidget(QLabel('Red: boundary points     Blue: trailing-edge point (point 0)'))
         self.preview = PreviewWidget()
-        layout.addWidget(self.preview, 1)
+        self.mesh_preview = MeshWidget()
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self.preview, 'Points')
+        self.tabs.addTab(self.mesh_preview, 'Mesh')
+        layout.addWidget(self.tabs, 1)
         self.status = QLabel('Open an image, then move the slider.')
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
@@ -117,6 +139,7 @@ class EdgePointsApp(QMainWindow):
         self.update_timer.timeout.connect(self.update_preview)
         self.slider.valueChanged.connect(self.schedule_update)
         self.direction.currentTextChanged.connect(self.schedule_update)
+        self.flip.toggled.connect(self.flip_image)
 
     def open_image(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -132,8 +155,18 @@ class EdgePointsApp(QMainWindow):
             QMessageBox.critical(self, 'Could not open image', str(error))
             return
         self.image_path = Path(path)
-        self.image = image
+        self.source_image = image
         self.filename.setText(self.image_path.name)
+        self.flip_image()
+
+    def flip_image(self, checked=None):
+        """mirror the loaded image about the vertical axis if the box is checked"""
+        if self.source_image is None:
+            return
+        if self.flip.isChecked():
+            self.image = cv2.flip(self.source_image, 1)
+        else:
+            self.image = self.source_image
         self.update_preview()
 
     def schedule_update(self, value=None):
@@ -141,6 +174,7 @@ class EdgePointsApp(QMainWindow):
         if self.image is None:
             return
         self.save_button.setEnabled(False)
+        self.mesh_button.setEnabled(False)
         self.status.setText('Updating preview…')
         self.update_timer.start()
 
@@ -159,11 +193,14 @@ class EdgePointsApp(QMainWindow):
         except (ValueError, cv2.error) as error:
             self.boundaries = []
             self.save_button.setEnabled(False)
+            self.mesh_button.setEnabled(False)
             self.status.setText(str(error))
             self.preview.set_result(self.image, [])
             return
         self.count_label.setText(str(self.slider.value()))
         self.save_button.setEnabled(True)
+        self.mesh_button.setEnabled(True)
+        self.saved_to = None   # results on screen have not been saved yet
         total = 0
         for boundary in self.boundaries:
             total += len(boundary['points'])
@@ -195,6 +232,7 @@ class EdgePointsApp(QMainWindow):
             if answer != QMessageBox.StandardButton.Yes:
                 return
         summary = make_summary(self.image_path, self.image, self.boundaries, self.direction.currentText())
+        summary['flipped_horizontally'] = self.flip.isChecked()
         try:
             # Export the same image and coordinates shown in the preview.
             export_results(self.image, self.mask, self.boundaries, summary, destination)
@@ -202,7 +240,28 @@ class EdgePointsApp(QMainWindow):
             QMessageBox.critical(self, 'Could not save results', str(error))
             return
         self.output = destination
+        self.saved_to = destination
         self.status.setText(f"Saved {summary['total_points']} points and images to {destination}")
+
+    def mesh_results(self):
+        """mesh the largest outline, save mesh.top in the results directory, and display the mesh"""
+        if self.saved_to is None:
+            self.save_results() # results folder
+            if self.saved_to is None:
+                return
+        from ..processing.mesh import mesh
+        self.status.setText('Meshing…')
+        QApplication.processEvents()
+        try:
+            nodes, tets, triangles, body = mesh(self.boundaries[0]['points'], self.saved_to / 'mesh.top')
+        except Exception as error:
+            QMessageBox.critical(self, 'Could not mesh', str(error))
+            self.status.setText('Meshing failed.')
+            return
+        self.mesh_preview.setMesh(nodes, triangles, body)
+        self.tabs.setCurrentWidget(self.mesh_preview)
+        self.status.setText(f"Mesh with {len(nodes)} nodes and {len(tets)} tetrahedra "
+                            f"saved to {self.saved_to / 'mesh.top'}") # to-do: use the same name as image (e.g. imageName.top) -nl
 
     def closeEvent(self, event):
         self.update_timer.stop()

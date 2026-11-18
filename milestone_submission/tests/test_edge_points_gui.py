@@ -137,3 +137,21 @@ class TestGui:
 
 if __name__ == '__main__':
     pytest.main([__file__])
+
+
+class TestMeshButton(TestGui):
+    def test_mesh_button_saves_top_and_shows_mesh(self):
+        self.window.load_path(self.image_path)
+        assert self.window.mesh_button.isEnabled()
+        destination = self.folder / 'results'
+        with patch('milestone_submission.gui.main_gui.QFileDialog.getExistingDirectory', return_value=str(destination)):
+            self.window.mesh_results()  # should ask which folder to save to, then mesh
+        self.application.processEvents()
+        assert (destination / 'mesh.top').is_file() # check that files are saved
+        assert (destination / 'points.csv').is_file()
+        assert self.window.tabs.currentWidget() is self.window.mesh_preview
+        assert 'tetrahedra' in self.window.status.text()
+        pixels = rgb_pixels(self.window.mesh_preview.grab().toImage())
+        blue = (pixels[:, :, 2] > 150) & (pixels[:, :, 0] < 110)
+        assert np.count_nonzero(blue) > 500
+        self.window.mesh_preview.grab().save(str(self.folder / 'mesh_view.png'))

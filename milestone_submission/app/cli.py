@@ -19,6 +19,9 @@ def cli(argv=None):
     parser.add_argument('--threshold', type=int, choices=range(256), metavar='0..255', help='Override automatic brightness threshold.')
     parser.add_argument('--min-area', type=float, default=25, help='Ignore outlines smaller than this pixel area.')
     parser.add_argument('--include-holes', action='store_true')
+    parser.add_argument('--mesh', type=Path, metavar='FILE.top',
+                        help='Mesh the largest outline and write an AERO-F compatible .top file.')
+    parser.add_argument('--view-mesh', action='store_true', help='Launch gmsh and display the mesh.')
     args = parser.parse_args(argv)
     if args.image is None:
         from ..gui.main_gui import launch_gui
@@ -38,6 +41,10 @@ def cli(argv=None):
         parser.error(str(error))
     print(f"Found {len(result['boundaries'])} outline(s); placed {result['summary']['total_points']} points.")
     print(f"Results saved to {result['output'].resolve()}")
+    if args.mesh is not None:
+        from ..processing.mesh import mesh
+        nodes, tets, _, _ = mesh(result['boundaries'][0]['points'], args.mesh, view=args.view_mesh)
+        print(f"Mesh with {len(nodes)} nodes and {len(tets)} tetrahedra saved to {args.mesh.resolve()}")
     return result
 
 
