@@ -1,8 +1,8 @@
 # Airfoil edge points
 
 A standalone image-to-points and meshing component for the course milestone. Open a filled
-silhouette, preview evenly spaced points along its outline, and export coordinates, 
-images and the mesh. This repository does not include the project's CFD solver.
+silhouette, preview evenly spaced points along its outline, export coordinates and images,
+and generate a mesh. This repository does not include the project's CFD solver.
 
 ## Setup
 
@@ -18,36 +18,63 @@ On Windows, use `py -3.12 -m venv .venv`, then activate with
 `.venv\Scripts\activate` instead. In VS Code, select the `.venv` interpreter.
 
 
-## Run the GUI
+## Using the GUI
 
 ```bash
 python milestone_submission/app/main.py
 ```
 
-1. Click **Open image** and choose a filled silhouette. Sample images are in
+1. Click **Open image…** and choose a filled silhouette. Sample images are in
    `milestone_submission/data/examples/`.
-2. Use the slider to choose the number of points per outline.
-3. Select the trailing-edge direction: right, left, up, or down.
-4. Click **Save results** and choose an output folder.
+2. Set **Points per outline** with the slider. The preview updates as you change it.
+3. Set **Trailing edge** to the direction of the airfoil's trailing tip. The blue point
+   marks this tip and is point 0; the other boundary points are red.
+4. If needed, use **Flip horizontally** to mirror the image. This changes the image and
+   point coordinates used for export and meshing.
+5. Click **Save results…**, choose an output folder, and confirm replacement if that
+   folder already contains result files. Exports include `points.csv`, `summary.json`,
+   `annotated.png`, and `mask.png`.
+6. Click **Mesh** to mesh the largest detected outline. If results have not been saved
+   yet, the app first asks for an output folder and saves the point results there. The
+   mesh is written as `mesh.top` in that same folder and a mesh preview appears in the
+   **Mesh** tab. The **Points** tab returns to the outline preview.
 
-Red points follow the outline. The blue point is the selected trailing edge and
-is included in the point count. Preview resizing does not change coordinates.
+The preview may be resized without changing exported coordinates; coordinates use the
+original image's pixel grid.
 
-## Command-line extraction
+## Command-line use
+
+Extract points from an image and save results to `output`:
 
 ```bash
 python milestone_submission/app/main.py milestone_submission/data/examples/airfoils/cambered.png --count 100 --output output
 ```
 
-Use `--spacing 10` instead of `--count` to choose approximate pixel spacing.
-Other options include `--trailing-edge left`, `--foreground dark` (or `light`),
-`--threshold 150`, `--min-area 100`, and `--include-holes`.
+To generate a mesh as well, specify a `.top` file with `--mesh`:
+
+```bash
+python milestone_submission/app/main.py milestone_submission/data/examples/airfoils/cambered.png --count 100 --output output --mesh output/mesh.top
+```
+
+Add `--view-mesh` to open the generated mesh in Gmsh. Mesh generation can also be run
+without opening a viewer:
+
+```bash
+python milestone_submission/app/main.py path/to/airfoil.png --count 100 --output output --mesh output/mesh.top
+```
+
+Use `--spacing 10` instead of `--count 100` to choose approximate pixel spacing.
+Other extraction options include `--trailing-edge left`, `--foreground dark` (or
+`light`), `--threshold 150`, `--min-area 100`, and `--include-holes`. Run the launcher
+with `--help` to see all command-line options.
 
 Exports are `points.csv`, `summary.json`, `annotated.png`, and `mask.png`.
 CSV columns are `outline_id,point_id,x,y`. Point 0 is the selected trailing edge.
 Coordinates use original image pixels: origin at top left, x right, y down.
-The closing point is not repeated. Command-line runs replace results in the
-chosen folder.
+The closing point is not repeated. Command-line runs replace files in the chosen
+output folder. The `.top` mesh is built from the largest outline and represents a
+one-layer tetrahedral mesh around the body; it is intended for the project's AERO-F
+workflow, not as a substitute for running a CFD solver.
 
 ## Use from Python
 
