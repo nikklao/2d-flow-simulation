@@ -48,7 +48,7 @@ jobs:
             set -e; source ~/frg/aero_env.sh
             for b in "$AEROF" "$SOWER" "$PARTNMESH" "$XP2EXO" "$GMSH2TOP" "$CD2TET"; do test -x "$b"; done
             if ldd "$FRG_HOME"/bin/* | grep "not found"; then exit 1; fi
-            mpirun -np 2 hostname
+            mpirun --oversubscribe -np 2 hostname
             echo "image OK"'
 
       - name: Publish
