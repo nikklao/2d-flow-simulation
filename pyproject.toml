@@ -1,0 +1,6 @@
+# Settings for pytest only (the project is run from source, not installed as a package).
+# `pythonpath` puts the repository root on the import path, so the tests can import app, gui and processing
+# from wherever pytest is started.
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

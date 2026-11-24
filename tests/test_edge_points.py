@@ -11,7 +11,7 @@ import pytest
 import cv2
 import numpy as np
 
-from milestone_submission.processing.edge_points import cli, extract_points, load_image, main, sample_contour
+from processing.edge_points import cli, extract_points, load_image, main, sample_contour
 
 
 class TestSampling:
@@ -117,13 +117,13 @@ class TestMain:
 
     def test_core_import_does_not_load_gui_or_parse_arguments(self):
         code = (
-            "import sys; import milestone_submission.processing.edge_points; "
+            "import sys; import processing.edge_points; "
             "assert 'PySide6' not in sys.modules; "
-            "assert 'milestone_submission.app.cli' not in sys.modules"
+            "assert 'app.cli' not in sys.modules"
         )
         result = subprocess.run(
             [sys.executable, '-c', code, '--unrelated-program-option'],
-            cwd=Path(__file__).resolve().parents[2], capture_output=True, text=True)
+            cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True)
         assert result.returncode == 0, result.stderr
         assert result.stdout == ''
 

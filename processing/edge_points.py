@@ -283,6 +283,6 @@ def save_results(image, mask, boundaries, summary, output):
 
 def cli(argv=None):
     """Run the command-line interface; Python callers can use main() directly."""
-    from ..app.cli import cli as run_cli
+    from app.cli import cli as run_cli
 
     return run_cli(argv)

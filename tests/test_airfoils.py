@@ -1,7 +1,7 @@
 """Geometry checks and reproducible filled airfoil examples.
 
-Run tests: python -m pytest milestone_submission/tests/test_airfoils.py -v
-Save examples: python -m milestone_submission.tests.test_airfoils --save-examples
+Run tests: python -m pytest tests/test_airfoils.py -v
+Save examples: python -m tests.test_airfoils --save-examples
 """
 import sys
 from math import atan, cos, hypot, pi, sin, sqrt
@@ -11,7 +11,7 @@ import pytest
 import cv2
 import numpy as np
 
-from milestone_submission.processing.edge_points import extract_points, main
+from processing.edge_points import extract_points, main
 
 
 def airfoil(camber=0.0):

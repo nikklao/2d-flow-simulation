@@ -1,1 +1,5 @@
--r milestone_submission/requirements.txt
+numpy>=1.24,<3
+opencv-python-headless>=4.8,<6
+PySide6-Essentials>=6.7,<7
+pytest>=8,<10
+gmsh>=4.12,<5

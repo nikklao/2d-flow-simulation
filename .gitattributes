@@ -1,1 +1,16 @@
+# Line endings. Git converts text files to Windows (CRLF) line endings in Windows checkouts unless told otherwise.
+# Files that are read by Linux programs inside the AERO-F container must keep LF: bash fails on CRLF scripts
+# ("$'\r': command not found"), and the Fortran/C++ readers of decks and meshes may misread them.
+* text=auto
 *.csv text eol=lf
+*.sh text eol=lf
+Dockerfile text eol=lf
+FluidFile* text eol=lf
+*.top text eol=lf
+*.yml text eol=lf
+# PowerShell scripts are for Windows.
+*.ps1 text eol=crlf
+# Images are binary (never converted).
+*.png binary
+*.jpg binary
+*.jpeg binary

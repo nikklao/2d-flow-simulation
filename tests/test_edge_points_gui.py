@@ -14,7 +14,7 @@ import numpy as np
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication
 
-from milestone_submission.gui.main_gui import EdgePointsApp
+from gui.main_gui import EdgePointsApp
 
 
 def rgb_pixels(image):
@@ -83,7 +83,7 @@ class TestGui:
         self.window.slider.setValue(37)
         # Export before the debounce timer can run.
         destination = self.folder / 'saved'
-        with patch('milestone_submission.gui.main_gui.QFileDialog.getExistingDirectory', return_value=str(destination)):
+        with patch('gui.main_gui.QFileDialog.getExistingDirectory', return_value=str(destination)):
             self.window.save_results()
         with (destination / 'points.csv').open(newline='') as file:
             rows = list(csv.DictReader(file))
@@ -108,7 +108,7 @@ class TestGui:
         expected = self.window.boundaries[0]['points'].copy()
         cv2.imwrite(str(self.image_path), np.full((80, 160, 3), 255, dtype=np.uint8))
         destination = self.folder / 'cached_results'
-        with patch('milestone_submission.gui.main_gui.QFileDialog.getExistingDirectory', return_value=str(destination)):
+        with patch('gui.main_gui.QFileDialog.getExistingDirectory', return_value=str(destination)):
             self.window.save_results()
         with (destination / 'points.csv').open(newline='') as file:
             rows = list(csv.DictReader(file))
@@ -120,7 +120,7 @@ class TestGui:
         self.window.load_path(self.image_path)
         blank_path = self.folder / 'blank.png'
         cv2.imwrite(str(blank_path), np.full((80, 160, 3), 255, dtype=np.uint8))
-        with patch('milestone_submission.gui.main_gui.QMessageBox.warning'), patch('milestone_submission.gui.main_gui.QMessageBox.critical'):
+        with patch('gui.main_gui.QMessageBox.warning'), patch('gui.main_gui.QMessageBox.critical'):
             self.window.load_path(blank_path)
         assert self.window.boundaries == []
         assert not self.window.save_button.isEnabled()
@@ -129,7 +129,7 @@ class TestGui:
     def test_malformed_image_cannot_enable_export(self):
         bad_path = self.folder / 'malformed.png'
         bad_path.write_text('This is not an image.')
-        with patch('milestone_submission.gui.main_gui.QMessageBox.warning'), patch('milestone_submission.gui.main_gui.QMessageBox.critical'):
+        with patch('gui.main_gui.QMessageBox.warning'), patch('gui.main_gui.QMessageBox.critical'):
             self.window.load_path(bad_path)
         assert self.window.boundaries == []
         assert not self.window.save_button.isEnabled()
@@ -144,7 +144,7 @@ class TestMeshButton(TestGui):
         self.window.load_path(self.image_path)
         assert self.window.mesh_button.isEnabled()
         destination = self.folder / 'results'
-        with patch('milestone_submission.gui.main_gui.QFileDialog.getExistingDirectory', return_value=str(destination)):
+        with patch('gui.main_gui.QFileDialog.getExistingDirectory', return_value=str(destination)):
             self.window.mesh_results()  # should ask which folder to save to, then mesh
         self.application.processEvents()
         assert (destination / 'mesh.top').is_file() # check that files are saved

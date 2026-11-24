@@ -2,7 +2,7 @@
 import argparse
 from pathlib import Path
 
-from ..processing.edge_points import main
+from processing.edge_points import main
 
 
 def cli(argv=None):
@@ -24,7 +24,7 @@ def cli(argv=None):
     parser.add_argument('--view-mesh', action='store_true', help='Launch gmsh and display the mesh.')
     args = parser.parse_args(argv)
     if args.image is None:
-        from ..gui.main_gui import launch_gui
+        from gui.main_gui import launch_gui
         count = args.count
         if count is None:
             count = 100
@@ -42,7 +42,7 @@ def cli(argv=None):
     print(f"Found {len(result['boundaries'])} outline(s); placed {result['summary']['total_points']} points.")
     print(f"Results saved to {result['output'].resolve()}")
     if args.mesh is not None:
-        from ..processing.mesh import mesh
+        from processing.mesh import mesh
         nodes, tets, _, _ = mesh(result['boundaries'][0]['points'], args.mesh, view=args.view_mesh)
         print(f"Mesh with {len(nodes)} nodes and {len(tets)} tetrahedra saved to {args.mesh.resolve()}")
     return result

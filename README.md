@@ -1,12 +1,23 @@
 # Airfoil edge points
 
-A standalone image-to-points and meshing component for the course milestone. Open a filled
-silhouette, preview evenly spaced points along its outline, export coordinates and images,
-and generate a mesh. This repository does not include the project's CFD solver.
+Open a filled silhouette, preview evenly spaced points along its outline, export
+coordinates and images, and generate a mesh for a 2D flow simulation with AERO-F. The
+flow solver is not compiled here: it is provided as a container image that GitHub
+builds from `docker/Dockerfile` (see [Flow solver (AERO-F)](#flow-solver-aero-f)).
 
 ## Setup
 
-Use Python 3.12 or newer. From this repository's root folder:
+The setup scripts create the Python environment and download the AERO-F image in one
+step (Docker Desktop must be installed and running):
+
+```bash
+scripts/setup.sh                                               # Linux or macOS
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1     # Windows
+```
+
+Each takes options to do only one part (`--python`/`-Python`, `--docker`/`-Docker`).
+To set up the Python environment by hand instead, use Python 3.12 or newer. From this
+repository's root folder:
 
 ```bash
 python3.12 -m venv .venv
@@ -21,11 +32,11 @@ On Windows, use `py -3.12 -m venv .venv`, then activate with
 ## Using the GUI
 
 ```bash
-python milestone_submission/app/main.py
+python app/main.py
 ```
 
 1. Click **Open image…** and choose a filled silhouette. Sample images are in
-   `milestone_submission/data/examples/`.
+   `data/examples/`.
 2. Set **Points per outline** with the slider. The preview updates as you change it.
 3. Set **Trailing edge** to the direction of the airfoil's trailing tip. The blue point
    marks this tip and is point 0; the other boundary points are red.
@@ -47,20 +58,20 @@ original image's pixel grid.
 Extract points from an image and save results to `output`:
 
 ```bash
-python milestone_submission/app/main.py milestone_submission/data/examples/airfoils/cambered.png --count 100 --output output
+python app/main.py data/examples/airfoils/cambered.png --count 100 --output output
 ```
 
 To generate a mesh as well, specify a `.top` file with `--mesh`:
 
 ```bash
-python milestone_submission/app/main.py milestone_submission/data/examples/airfoils/cambered.png --count 100 --output output --mesh output/mesh.top
+python app/main.py data/examples/airfoils/cambered.png --count 100 --output output --mesh output/mesh.top
 ```
 
 Add `--view-mesh` to open the generated mesh in Gmsh. Mesh generation can also be run
 without opening a viewer:
 
 ```bash
-python milestone_submission/app/main.py path/to/airfoil.png --count 100 --output output --mesh output/mesh.top
+python app/main.py path/to/airfoil.png --count 100 --output output --mesh output/mesh.top
 ```
 
 Use `--spacing 10` instead of `--count 100` to choose approximate pixel spacing.
@@ -81,7 +92,7 @@ workflow, not as a substitute for running a CFD solver.
 Run your calling script from the repository root:
 
 ```python
-from milestone_submission.processing.edge_points import main
+from processing.edge_points import main
 
 result = main("airfoil.png", count=100, output=None)
 points = result["boundaries"][0]["points"]
@@ -94,7 +105,7 @@ processing module does not open the GUI.
 ## Tests
 
 ```bash
-python -m pytest milestone_submission/tests -q
+python -m pytest tests -q
 ```
 
 Tests cover sampling, image loading, exports, input validation, offscreen GUI
@@ -102,16 +113,55 @@ rendering, and clean symmetric/cambered airfoil geometry. To regenerate airfoil
 examples and their results:
 
 ```bash
-python -m milestone_submission.tests.test_airfoils --save-examples
+python -m tests.test_airfoils --save-examples
 ```
+
+## Flow solver (AERO-F)
+
+AERO-F (Farhat Research Group, Stanford; public domain) and its tools run in a Linux
+container, so the same build works on Windows, macOS and Linux. On every push to `main`
+that changes `docker/`, GitHub Actions (`.github/workflows/aero-f-image.yml`) compiles
+the image and publishes it as `ghcr.io/nikklao/2d-flow-simulation/aero-f`. The setup
+scripts download it; nobody has to compile AERO-F locally.
+
+Open a shell in the container from anywhere inside the repository:
+
+```bash
+scripts/aerof.sh                                               # Linux or macOS
+powershell -ExecutionPolicy Bypass -File scripts\aerof.ps1     # Windows
+```
+
+The repository is mounted at `/work`, and the shell starts in the folder you ran the
+script from. A command can be given directly, e.g. `scripts/aerof.sh bash run.sh`.
+Inside, `source ~/frg/aero_env.sh` (done automatically in interactive shells) defines
+`$AEROF` (the solver), `$SOWER`, `$PARTNMESH`, `$XP2EXO`, `$GMSH2TOP` and `$CD2TET`;
+run the solver with `mpirun -np 4 "$AEROF" FluidFile`. Use at most as many MPI ranks as
+the computer has CPU cores, and give Docker Desktop enough memory (Settings > Resources).
+
+Notes:
+
+- The image contains only the compiled programs (no Python); run the meshing code on
+  the host as above, then AERO-F in the container.
+- Results depend on the build in the last digits (compiler flags, CPU), and unsteady
+  flows can amplify that. Everyone should use the published image for comparable runs.
+- `docker/Dockerfile` pins the AERO-F commit (`AEROF_REF`). To update the solver, change
+  that line and push; the workflow publishes the new image. Each image is also tagged
+  with the commit it was built from (`:sha-<commit>`), so older versions stay available.
+- If the repository is private, collaborators need `docker login ghcr.io` with a GitHub
+  token that has `read:packages`.
+- To compile the image yourself instead: `scripts/setup.sh --build` (10 to 40 minutes;
+  give Docker at least 8 GB of memory).
 
 ## Folder layout
 
-- `milestone_submission/app/`: launcher and command-line options.
-- `milestone_submission/gui/`: window controls and preview drawing.
-- `milestone_submission/processing/`: image loading, sampling, and exports.
-- `milestone_submission/data/examples/`: sample silhouettes.
-- `milestone_submission/tests/`: pytest tests.
+- `app/`: launcher and command-line options.
+- `gui/`: window controls and preview drawing.
+- `processing/`: image loading, sampling, meshing, and exports.
+- `data/examples/`: sample silhouettes.
+- `tests/`: pytest tests.
+- `docker/`: AERO-F container recipe (`Dockerfile`) and its environment script.
+- `scripts/`: setup and container launch scripts for Linux/macOS (`.sh`) and Windows (`.ps1`).
+- `.github/workflows/`: the cloud build of the AERO-F image.
 
 ## Input limits
 

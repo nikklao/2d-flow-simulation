@@ -1,0 +1,58 @@
+# Builds the AERO-F container image (docker/Dockerfile) on GitHub's servers and publishes it to the GitHub Container
+# Registry as ghcr.io/<owner>/<repository>/aero-f, so collaborators download the compiled solver (scripts/setup.sh or
+# scripts\setup.ps1, or `docker pull`) instead of compiling it themselves.
+#
+# Runs when a push to main changes docker/ or this file, and on demand from the Actions tab ("Run workflow").
+# A build takes roughly 15-40 minutes, depending on the runner GitHub assigns.
+name: AERO-F image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - docker/**
+      - .github/workflows/aero-f-image.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write        # lets the workflow's automatic token publish to ghcr.io
+
+concurrency:
+  group: aero-f-image
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Image name
+        # Registry names must be lowercase.
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}/aero-f" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: |
+          docker build --platform linux/amd64 \
+            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --label "org.opencontainers.image.description=AERO-F flow solver and tools for ${GITHUB_REPOSITORY}" \
+            -t "$IMAGE:latest" -t "$IMAGE:sha-${GITHUB_SHA::7}" docker
+
+      - name: Check the image
+        # Every program is present and finds its libraries, and MPI starts as the container's user.
+        run: |
+          docker run --rm "$IMAGE:latest" bash -c '
+            set -e; source ~/frg/aero_env.sh
+            for b in "$AEROF" "$SOWER" "$PARTNMESH" "$XP2EXO" "$GMSH2TOP" "$CD2TET"; do test -x "$b"; done
+            if ldd "$FRG_HOME"/bin/* | grep "not found"; then exit 1; fi
+            mpirun -np 2 hostname
+            echo "image OK"'
+
+      - name: Publish
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push --all-tags "$IMAGE"
+          echo "Published $IMAGE:latest and $IMAGE:sha-${GITHUB_SHA::7}" >> "$GITHUB_STEP_SUMMARY"

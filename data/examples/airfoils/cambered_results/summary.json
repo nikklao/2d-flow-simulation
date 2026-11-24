@@ -1,5 +1,5 @@
 {
-  "image": "milestone_submission/data/examples/airfoils/symmetric.png",
+  "image": "data/examples/airfoils/cambered.png",
   "width": 1160,
   "height": 360,
   "coordinate_system": "pixels; origin top-left; x right; y down",
@@ -14,8 +14,8 @@
         "x": 1080.0,
         "y": 180.0
       },
-      "perimeter_pixels": 2108.783837971573,
-      "area_pixels": 81762.0
+      "perimeter_pixels": 2109.61226509632,
+      "area_pixels": 81811.0
     }
   ]
 }

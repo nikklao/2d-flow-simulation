@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 
 from .edge_points_preview import PreviewWidget
 from .mesh_preview import MeshWidget
-from ..processing.edge_points import extract_points, load_image, make_summary, save_results as export_results
+from processing.edge_points import extract_points, load_image, make_summary, save_results as export_results
 
 
 class EdgePointsApp(QMainWindow):
@@ -249,7 +249,7 @@ class EdgePointsApp(QMainWindow):
             self.save_results() # results folder
             if self.saved_to is None:
                 return
-        from ..processing.mesh import mesh
+        from processing.mesh import mesh
         self.status.setText('Meshing…')
         QApplication.processEvents()
         try:

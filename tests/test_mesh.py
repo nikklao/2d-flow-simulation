@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from milestone_submission.processing.mesh import mesh
+from processing.mesh import mesh
 
 
 @pytest.fixture(scope='module')
