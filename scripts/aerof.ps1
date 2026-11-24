@@ -11,10 +11,11 @@
 # the WSL file system, which matters for large result files.
 $Image = if ($env:AEROF_IMAGE) { $env:AEROF_IMAGE } else { 'ghcr.io/nikklao/2d-flow-simulation/aero-f:latest' }
 $Shm = if ($env:AEROF_SHM) { $env:AEROF_SHM } else { '4g' }
-$Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path.TrimEnd('\')
-$Here = (Get-Location).Path.TrimEnd('\')
+$Sep = [IO.Path]::DirectorySeparatorChar
+$Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path.TrimEnd($Sep)
+$Here = (Get-Location).Path.TrimEnd($Sep)
 
-if (-not ($Here -eq $Root -or $Here.StartsWith("$Root\", [StringComparison]::OrdinalIgnoreCase))) {
+if (-not ($Here -eq $Root -or $Here.StartsWith("$Root$Sep", [StringComparison]::OrdinalIgnoreCase))) {
     Write-Error "Run this from inside the repository ($Root)."
     exit 1
 }
@@ -26,6 +27,8 @@ foreach ($v in 'NP', 'NPF', 'NPS', 'QOIS') {
     $value = [Environment]::GetEnvironmentVariable($v)
     if ($value) { $opts += @('-e', "$v=$value") }
 }
-$command = if ($args.Count -gt 0) { $args } else { @('bash') }
+# @(...) keeps this a list even with one word: PowerShell unwraps a one-element list into a plain string, and
+# splatting a string (@command) would pass it character by character (docker would try to run "b").
+$command = @(if ($args.Count -gt 0) { $args } else { 'bash' })
 docker run @opts $Image @command
 exit $LASTEXITCODE
