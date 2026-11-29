@@ -6,12 +6,14 @@ import cv2
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLabel,
-    QMainWindow, QMessageBox, QPushButton, QSlider, QTabWidget, QVBoxLayout, QWidget,
+    QMainWindow, QMessageBox, QPushButton, QSlider, QTabWidget,
+    QVBoxLayout, QWidget, QDoubleSpinBox,
 )
 
 from .edge_points_preview import PreviewWidget
 from .mesh_preview import MeshWidget
 from processing.edge_points import extract_points, load_image, make_summary, save_results as export_results
+from processing.geometry import deform_outline
 
 
 class EdgePointsApp(QMainWindow):
@@ -85,9 +87,12 @@ class EdgePointsApp(QMainWindow):
         self.mesh_button = QPushButton('Mesh')
         self.mesh_button.clicked.connect(self.mesh_results)
         self.mesh_button.setEnabled(False)
+        self.postprocess_button = QPushButton('Post-process')
+        self.postprocess_button.clicked.connect(self.postprocess_result)
         toolbar.addWidget(self.open_button)
         toolbar.addWidget(self.save_button)
         toolbar.addWidget(self.mesh_button)
+        toolbar.addWidget(self.postprocess_button)
         toolbar.addSpacing(16)
         toolbar.addWidget(QLabel('Trailing edge:'))
         self.direction = QComboBox()
@@ -98,6 +103,26 @@ class EdgePointsApp(QMainWindow):
         self.flip = QCheckBox('Flip horizontally')
         self.flip.setToolTip('Mirror the image left-right so the flow runs from left to right')
         toolbar.addWidget(self.flip)
+        toolbar.addSpacing(16)
+        toolbar.addWidget(QLabel('AoA:'))
+        self.angle_control = QDoubleSpinBox()
+        self.angle_control.setRange(-180, 180)
+        self.angle_control.setDecimals(1)
+        self.angle_control.setSuffix(' deg')
+        toolbar.addWidget(self.angle_control)
+        toolbar.addWidget(QLabel('Thickness:'))
+        self.thickness_control = QDoubleSpinBox()
+        self.thickness_control.setRange(0.25, 4)
+        self.thickness_control.setDecimals(2)
+        self.thickness_control.setSingleStep(0.05)
+        self.thickness_control.setValue(1)
+        toolbar.addWidget(self.thickness_control)
+        toolbar.addWidget(QLabel('Camber:'))
+        self.camber_control = QDoubleSpinBox()
+        self.camber_control.setRange(-1, 1)
+        self.camber_control.setDecimals(3)
+        self.camber_control.setSingleStep(0.01)
+        toolbar.addWidget(self.camber_control)
         toolbar.addStretch()
         layout.addLayout(toolbar)
         self.filename = QLabel('Choose a silhouette image to begin.')
@@ -140,6 +165,9 @@ class EdgePointsApp(QMainWindow):
         self.slider.valueChanged.connect(self.schedule_update)
         self.direction.currentTextChanged.connect(self.schedule_update)
         self.flip.toggled.connect(self.flip_image)
+        self.angle_control.valueChanged.connect(self.schedule_update)
+        self.thickness_control.valueChanged.connect(self.schedule_update)
+        self.camber_control.valueChanged.connect(self.schedule_update)
 
     def open_image(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -253,7 +281,12 @@ class EdgePointsApp(QMainWindow):
         self.status.setText('Meshing…')
         QApplication.processEvents()
         try:
-            nodes, tets, triangles, body = mesh(self.boundaries[0]['points'], self.saved_to / 'mesh.top')
+            points = deform_outline(
+                self.boundaries[0]['points'],
+                angle_of_attack=self.angle_control.value(),
+                thickness_scale=self.thickness_control.value(),
+                camber_scale=self.camber_control.value())
+            nodes, tets, triangles, body = mesh(points, self.saved_to / 'mesh.top')
         except Exception as error:
             QMessageBox.critical(self, 'Could not mesh', str(error))
             self.status.setText('Meshing failed.')
@@ -262,6 +295,32 @@ class EdgePointsApp(QMainWindow):
         self.tabs.setCurrentWidget(self.mesh_preview)
         self.status.setText(f"Mesh with {len(nodes)} nodes and {len(tets)} tetrahedra "
                             f"saved to {self.saved_to / 'mesh.top'}") # to-do: use the same name as image (e.g. imageName.top) -nl
+
+    def postprocess_result(self):
+        """Post-process a result inside the application using PyVista and Matplotlib."""
+        path, _ = QFileDialog.getOpenFileName(
+            self, 'Choose an aerodynamic result', '',
+            'Result files (*.csv *.vt *.vtk *.vtu *.vtp *.pvtu *.ex2 *.exo *.e)')
+        if not path:
+            return
+        output, _ = QFileDialog.getSaveFileName(
+            self, 'Save aerodynamic report', str(Path(path).with_suffix('.json')),
+            'JSON report (*.json)')
+        if not output:
+            return
+        try:
+            from processing.aerodynamics import postprocess
+            from processing.visualization import visualize_result
+            report = postprocess(path, output=output)
+            image_output = str(Path(output).with_suffix('.png'))
+            visualize_result(path, image_output)
+        except (ValueError, OSError, ImportError) as error:
+            QMessageBox.critical(self, 'Could not post-process result', str(error))
+            return
+        QMessageBox.information(
+            self, 'Post-processing complete',
+            f"Lift: {report['lift']:.9g}\nDrag: {report['drag']:.9g}\n"
+            f"Report: {output}\nVisualization: {Path(output).with_suffix('.png')}")
 
     def closeEvent(self, event):
         self.update_timer.stop()
