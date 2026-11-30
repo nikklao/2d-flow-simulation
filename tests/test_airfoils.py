@@ -131,14 +131,15 @@ def test_both_surfaces_and_geometry(camber, light_airfoil):
 
 
 def save_examples():
-    example_folder = Path(__file__).resolve().parents[1] / 'data' / 'examples' / 'airfoils'
-    example_folder.mkdir(parents=True, exist_ok=True)
+    # Images go in examples/, their results in examples/results/image_name_results/.
+    example_folder = Path(__file__).resolve().parents[1] / 'examples'
+    (example_folder / 'results').mkdir(parents=True, exist_ok=True)
     for name, camber in [('symmetric', 0.0), ('cambered', 0.02)]:
         image, _ = silhouette(camber)
         image_path = example_folder / (name+'.png')
         if not cv2.imwrite(str(image_path), image):
             raise OSError(f'Could not write {image_path}')
-        result = main(image_path, count=400, output=example_folder / (name+'_results'))
+        result = main(image_path, count=400, output=example_folder / 'results' / (name+'_results'))
         print(f"{name}: {len(result['boundaries'])} outline, "
               f"{result['summary']['total_points']} points")
 

@@ -7,6 +7,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+DATA_DIR = Path(__file__).resolve().parents[1] / 'data' # default output folder
+
 
 def trailing_edge_index(vertices, direction='right'):
     """Find a contour vertex at the extreme in the chosen image direction.

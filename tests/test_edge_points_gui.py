@@ -15,6 +15,7 @@ from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication
 
 from gui.main_gui import EdgePointsApp
+from processing.edge_points import DATA_DIR
 
 
 def rgb_pixels(image):
@@ -84,7 +85,7 @@ class TestGui:
         # Export before the debounce timer can run.
         destination = self.folder / 'saved'
         with patch('gui.main_gui.QFileDialog.getExistingDirectory', return_value=str(destination)):
-            self.window.save_results()
+            self.window.save_to()
         with (destination / 'points.csv').open(newline='') as file:
             rows = list(csv.DictReader(file))
         summary = json.loads((destination / 'summary.json').read_text())
@@ -109,7 +110,7 @@ class TestGui:
         cv2.imwrite(str(self.image_path), np.full((80, 160, 3), 255, dtype=np.uint8))
         destination = self.folder / 'cached_results'
         with patch('gui.main_gui.QFileDialog.getExistingDirectory', return_value=str(destination)):
-            self.window.save_results()
+            self.window.save_to()
         with (destination / 'points.csv').open(newline='') as file:
             rows = list(csv.DictReader(file))
         actual = np.array([[float(row['x']), float(row['y'])] for row in rows])
@@ -143,11 +144,12 @@ class TestMeshButton(TestGui):
     def test_mesh_button_saves_top_and_shows_mesh(self):
         self.window.load_path(self.image_path)
         assert self.window.mesh_button.isEnabled()
-        destination = self.folder / 'results'
-        with patch('gui.main_gui.QFileDialog.getExistingDirectory', return_value=str(destination)):
-            self.window.mesh_results()  # should ask which folder to save to, then mesh
+        destination = self.folder / 'results'  # the output folder passed in setup_method
+        no_dialog = AssertionError('Mesh should save without asking for a folder')
+        with patch('gui.main_gui.QFileDialog.getExistingDirectory', side_effect=no_dialog):
+            self.window.mesh_results()
         self.application.processEvents()
-        assert (destination / 'mesh.top').is_file() # check that files are saved
+        assert (destination / 'airfoil.top').is_file() # check that files are saved, mesh named after the image
         assert (destination / 'points.csv').is_file()
         assert self.window.tabs.currentWidget() is self.window.mesh_preview
         assert 'tetrahedra' in self.window.status.text()
@@ -155,3 +157,26 @@ class TestMeshButton(TestGui):
         blue = (pixels[:, :, 2] > 150) & (pixels[:, :, 0] < 110)
         assert np.count_nonzero(blue) > 500
         self.window.mesh_preview.grab().save(str(self.folder / 'mesh_view.png'))
+
+    def test_save_to_changes_where_mesh_is_written(self):
+        self.window.load_path(self.image_path)
+        chosen = self.folder / 'chosen'
+        with patch('gui.main_gui.QFileDialog.getExistingDirectory', return_value=str(chosen)):
+            self.window.save_to()
+        assert (chosen / 'points.csv').is_file()
+        self.window.mesh_results()
+        assert (chosen / 'airfoil.top').is_file()
+        assert not (self.folder / 'results').exists() # check that the earlier default folder was never written
+
+    def test_default_output_folder_is_data_image_name(self):
+        # only checks the path
+        window = EdgePointsApp(count=100)
+        try:
+            window.load_path(self.image_path)
+            assert window.output_folder() == DATA_DIR / 'airfoil'
+            assert window.save_button.text() == 'Save to…'
+        finally:
+            window.update_timer.stop()
+            window.close()
+            window.deleteLater()
+            self.application.processEvents()

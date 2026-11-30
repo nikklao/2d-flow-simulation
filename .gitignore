@@ -8,7 +8,8 @@ __pycache__/
 .env
 .env.*
 
-# Generated exports
+# Generated exports (data/ is the default results folder; output/ was the old one)
+/data/
 /output/
 
 # Image processing and mesh output

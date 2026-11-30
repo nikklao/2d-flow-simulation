@@ -36,43 +36,41 @@ python app/main.py
 ```
 
 1. Click **Open image…** and choose a filled silhouette. Sample images are in
-   `data/examples/`.
+   `examples/`.
 2. Set **Points per outline** with the slider. The preview updates as you change it.
 3. Set **Trailing edge** to the direction of the airfoil's trailing tip. The blue point
    marks this tip and is point 0; the other boundary points are red.
 4. If needed, use **Flip horizontally** to mirror the image. This changes the image and
    point coordinates used for export and meshing.
-5. Click **Save results…**, choose an output folder, and confirm replacement if that
-   folder already contains result files. Exports include `points.csv`, `summary.json`,
-   `annotated.png`, and `mask.png`.
-6. Click **Mesh** to mesh the largest detected outline. If results have not been saved
-   yet, the app first asks for an output folder and saves the point results there. The
-   mesh is written as `mesh.top` in that same folder and a mesh preview appears in the
-   **Mesh** tab. The **Points** tab returns to the outline preview.
+5. Click **Mesh** to mesh the largest detected outline. The point results and the mesh
+   are saved in `data/image_name/` by default. Exports include `points.csv`, `summary.json`,
+   `annotated.png`, and `mask.png`; the mesh is written as `<image name>.top` in the same
+   folder. A mesh preview appears in the **Mesh** tab. The **Points** tab returns to the
+   outline preview.
+6. To use a different folder, click **Save to…** and choose one; confirm replacement if
+   it already contains result files. The current points are saved there right away, and
+   later saves and meshes go to that folder for the rest of the session.
 
 The preview may be resized without changing exported coordinates; coordinates use the
 original image's pixel grid.
 
 ## Command-line use
 
-Extract points from an image and save results to `output`:
+Extract points from an image and save results to `data/cambered/` (the default,
+`data/image_name/`):
 
 ```bash
-python app/main.py data/examples/airfoils/cambered.png --count 100 --output output
+python app/main.py examples/cambered.png --count 100
 ```
 
-To generate a mesh as well, specify a `.top` file with `--mesh`:
+Use `--output` to save them in another folder instead. To generate a mesh too,
+specify a `.top` file with `--mesh`:
 
 ```bash
-python app/main.py data/examples/airfoils/cambered.png --count 100 --output output --mesh output/mesh.top
+python app/main.py examples/cambered.png --count 100 --mesh data/cambered/cambered.top
 ```
 
-Add `--view-mesh` to open the generated mesh in Gmsh. Mesh generation can also be run
-without opening a viewer:
-
-```bash
-python app/main.py path/to/airfoil.png --count 100 --output output --mesh output/mesh.top
-```
+Add `--view-mesh` to open the generated mesh in Gmsh (launches external app).
 
 Use `--spacing 10` instead of `--count 100` to choose approximate pixel spacing.
 Other extraction options include `--trailing-edge left`, `--foreground dark` (or
@@ -157,7 +155,8 @@ Notes:
 - `app/`: launcher and command-line options.
 - `gui/`: window controls and preview drawing.
 - `processing/`: image loading, sampling, meshing, and exports.
-- `data/examples/`: sample silhouettes.
+- `examples/`: sample silhouettes, and their point results in `examples/results/`.
+- `data/`: results saved by the app, one folder per image.
 - `tests/`: pytest tests.
 - `docker/`: AERO-F container recipe (`Dockerfile`) and its environment script.
 - `scripts/`: setup and container launch scripts for Linux/macOS (`.sh`) and Windows (`.ps1`).

@@ -11,19 +11,19 @@ from PySide6.QtWidgets import (
 
 from .edge_points_preview import PreviewWidget
 from .mesh_preview import MeshWidget
-from processing.edge_points import extract_points, load_image, make_summary, save_results as export_results
+from processing.edge_points import DATA_DIR, extract_points, load_image, make_summary, save_results as export_results
 
 
 class EdgePointsApp(QMainWindow):
     """Desktop controls that call the reusable functions in edge_points.py."""
 
-    def __init__(self, count=100, output='output', foreground='auto',
+    def __init__(self, count=100, output=None, foreground='auto',
                  threshold=None, min_area=25, include_holes=False,
                  trailing_edge='right'):
         super().__init__()
         if not isinstance(count, int) or isinstance(count, bool) or count < 3:
             raise ValueError('Point count must be an integer of at least 3.')
-        self.output = Path(output)
+        self.output = None if output is None else Path(output) # None defaults to data/image_name/
         self.foreground = foreground
         self.threshold = threshold
         self.min_area = min_area
@@ -79,8 +79,9 @@ class EdgePointsApp(QMainWindow):
         toolbar = QHBoxLayout()
         self.open_button = QPushButton('Open image…')
         self.open_button.clicked.connect(self.open_image)
-        self.save_button = QPushButton('Save results…')
-        self.save_button.clicked.connect(self.save_results)
+        self.save_button = QPushButton('Save to…')
+        self.save_button.setToolTip('Choose a different folder for the results (default: data/image_name/)')
+        self.save_button.clicked.connect(self.save_to)
         self.save_button.setEnabled(False)
         self.mesh_button = QPushButton('Mesh')
         self.mesh_button.clicked.connect(self.mesh_results)
@@ -208,12 +209,38 @@ class EdgePointsApp(QMainWindow):
                             f'{len(self.boundaries)} outline(s) · {total} points total')
         self.preview.set_result(self.image, self.boundaries)
 
+    def output_folder(self):
+        """Folder for the results: the one chosen with "Save to…", or data/image_name/ by default."""
+        if self.output is not None:
+            return self.output
+        return DATA_DIR / self.image_path.stem
+
     def save_results(self):
-        self.update_preview()
+        """save the current points and images to output_folder() without prompting"""
+        self.update_preview()  # include a slider change that is still waiting on the timer
         if not self.boundaries:
             return
-        folder = QFileDialog.getExistingDirectory(
-            self, 'Save results in folder', str(self.output.parent.resolve()))
+        destination = self.output_folder()
+        summary = make_summary(self.image_path, self.image, self.boundaries, self.direction.currentText())
+        summary['flipped_horizontally'] = self.flip.isChecked()
+        try:
+            export_results(self.image, self.mask, self.boundaries, summary, destination)
+        except (ValueError, OSError, cv2.error) as error:
+            QMessageBox.critical(self, 'Could not save results', str(error))
+            return
+        self.saved_to = destination
+        self.status.setText(f"Saved {summary['total_points']} points and images to {destination}")
+
+    def save_to(self):
+        """prompt for a folder and save the current results there
+        (used for the rest of the session)"""
+        if not self.boundaries:
+            return
+        # Start the dialog in the current folder, or its closest parent that exists.
+        start = self.output_folder()
+        while not start.is_dir():
+            start = start.parent
+        folder = QFileDialog.getExistingDirectory(self, 'Save to folder', str(start))
         if not folder:
             return
         destination = Path(folder)
@@ -231,29 +258,21 @@ class EdgePointsApp(QMainWindow):
                 QMessageBox.StandardButton.No)
             if answer != QMessageBox.StandardButton.Yes:
                 return
-        summary = make_summary(self.image_path, self.image, self.boundaries, self.direction.currentText())
-        summary['flipped_horizontally'] = self.flip.isChecked()
-        try:
-            # Export the same image and coordinates shown in the preview.
-            export_results(self.image, self.mask, self.boundaries, summary, destination)
-        except (ValueError, OSError, cv2.error) as error:
-            QMessageBox.critical(self, 'Could not save results', str(error))
-            return
         self.output = destination
-        self.saved_to = destination
-        self.status.setText(f"Saved {summary['total_points']} points and images to {destination}")
+        self.save_results()
 
     def mesh_results(self):
-        """mesh the largest outline, save mesh.top in the results directory, and display the mesh"""
+        """save the points if needed, mesh the largest outline into <image name>.top in the same folder, and display the mesh"""
         if self.saved_to is None:
-            self.save_results() # results folder
+            self.save_results() # no dialog: saves to output_folder()
             if self.saved_to is None:
                 return
         from processing.mesh import mesh
         self.status.setText('Meshing…')
         QApplication.processEvents()
+        mesh_path = self.saved_to / f'{self.image_path.stem}.top'
         try:
-            nodes, tets, triangles, body = mesh(self.boundaries[0]['points'], self.saved_to / 'mesh.top')
+            nodes, tets, triangles, body = mesh(self.boundaries[0]['points'], mesh_path)
         except Exception as error:
             QMessageBox.critical(self, 'Could not mesh', str(error))
             self.status.setText('Meshing failed.')
@@ -261,14 +280,14 @@ class EdgePointsApp(QMainWindow):
         self.mesh_preview.setMesh(nodes, triangles, body)
         self.tabs.setCurrentWidget(self.mesh_preview)
         self.status.setText(f"Mesh with {len(nodes)} nodes and {len(tets)} tetrahedra "
-                            f"saved to {self.saved_to / 'mesh.top'}") # to-do: use the same name as image (e.g. imageName.top) -nl
+                            f"saved to {mesh_path}")
 
     def closeEvent(self, event):
         self.update_timer.stop()
         super().closeEvent(event)
 
 
-def launch_gui(count=100, output='output', foreground='auto', threshold=None,
+def launch_gui(count=100, output=None, foreground='auto', threshold=None,
                min_area=25, include_holes=False, trailing_edge='right'):
     """Open the slider interface. Importing the module does not open a window."""
     application = QApplication.instance()
