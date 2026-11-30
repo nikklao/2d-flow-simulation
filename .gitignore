@@ -10,3 +10,17 @@ __pycache__/
 
 # Generated exports
 /output/
+
+# Image processing and mesh output
+*.png
+*.jpg 
+*.jpeg
+*.bmp
+*.tif
+*.tiff
+*.csv
+*.top
+*.json
+
+# Keep example images and results
+!/examples/*
