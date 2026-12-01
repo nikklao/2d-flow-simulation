@@ -27,7 +27,7 @@ def mesh(points, out, radius=20.0, size_far=2.0, thickness=None, view=False):
     cx, cy = (pts.min(0) + pts.max(0)) / 2 # roughly the center of the body
 
     ########## define geometry in gmsh ##########
-    gmsh.initialize()
+    gmsh.initialize(['gmsh', '-noenv']) # does not edit the env path when initializing
     gmsh.option.setNumber("General.Terminal", 0) # no gmsh console output
     geo = gmsh.model.geo
     n = len(pts)

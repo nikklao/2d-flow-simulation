@@ -3,6 +3,7 @@ from PySide6.QtCore import QThread, Signal
 
 from processing.aerof import AerofCancelled, AerofRunner, run_aerof
 
+# import traceback
 
 class AerofWorker(QThread):
     """Runs processing.aerof.run_aerof() in its own thread; stop() ends it early.
@@ -33,6 +34,7 @@ class AerofWorker(QThread):
         except AerofCancelled:
             self.failed.emit('')
         except Exception as error:           # report every error in the window, not only in the terminal
+            # traceback.print_exc()
             self.failed.emit(str(error) or type(error).__name__)
         else:
             self.succeeded.emit(result)
