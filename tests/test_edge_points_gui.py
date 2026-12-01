@@ -134,6 +134,27 @@ class TestGui:
         assert self.window.boundaries == []
         assert not self.window.save_button.isEnabled()
 
+    def test_aerodynamics_tab_loads_pressure_data_and_plots_results(self):
+        path = self.folder / 'pressure.csv'
+        with path.open('w', newline='') as file:
+            writer = csv.writer(file)
+            writer.writerow(['angle_of_attack_deg', 'x', 'y', 'pressure'])
+            for angle, bottom_pressure in ((0, 10), (5, 20), (10, 30), (15, 25)):
+                for (x, y), pressure in zip(
+                        ((0, 0), (1, 0), (1, 1), (0, 1)),
+                        (bottom_pressure, bottom_pressure, 0, 0)):
+                    writer.writerow([angle, x, y, pressure])
+
+        widget = self.window.aero_results
+        widget.load_csv(path)
+        assert len(widget.results) == 4
+        assert '10°' in widget.stall_label.text()
+        assert widget.data_table.rowCount() == 4
+        assert widget.data_table.item(2, 0).text() == '10'
+        assert len(widget.force_axes.lines) == 2
+        assert len(widget.pressure_axes.lines) == 4
+        assert 'Processed 4 angle(s)' in widget.status.text()
+
 
 if __name__ == '__main__':
     pytest.main([__file__])
