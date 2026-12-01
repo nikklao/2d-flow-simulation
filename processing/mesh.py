@@ -8,7 +8,7 @@ conventions and assumptions are listed at the bottom of the file
 import gmsh
 import numpy as np
 
-def mesh(points, out, radius=10.0, size_far=1.0, thickness=None, view=False):
+def mesh(points, out, radius=20.0, size_far=2.0, thickness=None, view=False):
     """generate a mesh from the extracted curve as a .top file"""
     ########## 1. normalize the outline ##########
     pts = np.asarray(points, float) * [1, -1] # flip image y (increasing down -> increasing up)

@@ -177,7 +177,7 @@ class EdgePointsApp(QMainWindow):
         self.simulation_box = QComboBox()
         for simulation, label in SIMULATION_CHOICES:
             self.simulation_box.addItem(label, simulation)
-        self.simulation_box.setCurrentIndex(self.simulation_box.findData('pitching'))   # as on the command line
+        self.simulation_box.setCurrentIndex(self.simulation_box.findData('unsteady'))   # as on the command line
         self.simulation_box.setToolTip(
             'AERO-F simulation to run: steady: the steady state; unsteady: 0.2 s of flow past the fixed body, '
             'from uniform flow; pitching: the steady state, then 0.2 s of pitching by ±10° at 5 Hz')
@@ -223,7 +223,7 @@ class EdgePointsApp(QMainWindow):
         point_label.setObjectName('sectionTitle')
         controls.addWidget(point_label)
         self.slider = QSlider(Qt.Orientation.Horizontal)
-        self.slider.setRange(3, max(1000, count))
+        self.slider.setRange(3, max(200, count))
         self.slider.setValue(count)
         self.slider.setSingleStep(1)
         self.slider.setAccessibleName('Points per outline')
