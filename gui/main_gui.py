@@ -126,7 +126,7 @@ class EdgePointsApp(QMainWindow):
 
         heading = QHBoxLayout()
         title_block = QVBoxLayout()
-        title = QLabel('2D Flow Studio')
+        title = QLabel('2D Flow Sim')
         title.setObjectName('appTitle')
         subtitle = QLabel('Prepare silhouettes, build meshes, and inspect aerodynamic results')
         subtitle.setObjectName('appSubtitle')
