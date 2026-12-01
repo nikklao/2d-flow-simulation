@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import threading
 import pytest
 from unittest.mock import patch
 
@@ -15,6 +16,7 @@ from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication
 
 from gui.main_gui import EdgePointsApp
+from processing.aerof import AerofCancelled, AerofError
 from processing.edge_points import DATA_DIR
 
 
@@ -200,3 +202,78 @@ class TestMeshButton(TestGui):
             window.close()
             window.deleteLater()
             self.application.processEvents()
+
+
+class FakeRunner:
+    """Stands in for processing.aerof.AerofRunner: no Docker; cancel() only sets a flag."""
+    def __init__(self, echo=print):
+        self.cancelled = threading.Event()
+
+    def cancel(self):
+        self.cancelled.set()
+
+
+class TestRunButton:
+    """The Run simulation button, with run_aerof() replaced by stand-ins (the real runs are in test_aerof.py)."""
+    setup_method = TestGui.setup_method       # reuse the window set-up without running TestGui's tests again
+    teardown_method = TestGui.teardown_method
+    close_window = TestGui.close_window
+
+    def start_run(self, fake_run_aerof):
+        self.window.load_path(self.image_path)
+        self.calls = []
+        def run_aerof(mesh_path, project, simulation='pitching', ranks=None, echo=print, runner=None):
+            self.calls.append({'mesh_path': mesh_path, 'project': project, 'simulation': simulation, 'ranks': ranks})
+            echo('== Running AERO-F: test')
+            return fake_run_aerof(runner)
+        self.patches = [patch('gui.aerof_worker.AerofRunner', FakeRunner),
+                        patch('gui.aerof_worker.run_aerof', run_aerof)]
+        for one in self.patches:
+            one.start()
+        self.window.run_simulation()
+
+    def wait_for_run(self):
+        assert self.window.worker.wait(10000)
+        for _ in range(20):
+            self.application.processEvents()
+            if self.window.worker is None:
+                break
+        for one in self.patches:
+            one.stop()
+        assert self.window.worker is None
+
+    def test_run_meshes_first_and_reports_the_result(self):
+        result = {'simulation': 'pitching', 'ranks': 4, 'exodus': Path('case.exo'), 'forces': Path('forces.out')}
+        finished = []
+        self.window.simulation_finished.connect(finished.append)
+        self.start_run(lambda runner: result)
+        mesh_path = self.folder / 'results' / 'airfoil.top'
+        assert mesh_path.is_file()                              # meshed before the run
+        assert self.window.run_button.text() == 'Stop'
+        assert not self.window.mesh_button.isEnabled() and not self.window.slider.isEnabled()
+        self.wait_for_run()
+        assert self.calls == [{'mesh_path': mesh_path, 'project': self.folder / 'results' / 'aerof',
+                               'simulation': 'pitching', 'ranks': None}]
+        assert finished == [result] and self.window.simulation is result
+        assert 'finished' in self.window.status.text() and 'case.exo' in self.window.status.text()
+        assert self.window.run_button.text() == 'Run simulation'
+        assert self.window.mesh_button.isEnabled() and self.window.slider.isEnabled()
+
+    def test_stop_button_cancels_the_run(self):
+        def wait_until_cancelled(runner):
+            assert runner.cancelled.wait(10)
+            raise AerofCancelled('stopped')
+        self.start_run(wait_until_cancelled)
+        self.window.run_simulation()                             # the button now reads Stop
+        self.wait_for_run()
+        assert self.window.status.text() == 'AERO-F stopped.'
+        assert self.window.run_button.text() == 'Run simulation'
+
+    def test_failure_is_shown(self):
+        def fail(runner):
+            raise AerofError('Docker is not running')
+        with patch('gui.main_gui.QMessageBox.critical') as critical:
+            self.start_run(fail)
+            self.wait_for_run()
+        assert 'Docker is not running' in critical.call_args.args[2]
+        assert self.window.status.text() == 'AERO-F failed.'

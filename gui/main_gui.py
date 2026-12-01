@@ -3,7 +3,7 @@ from pathlib import Path
 import sys
 
 import cv2
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QFileDialog, QHBoxLayout, QLabel,
     QFrame, QMainWindow, QMessageBox, QPushButton, QSlider, QTabWidget,
@@ -13,11 +13,16 @@ from PySide6.QtWidgets import (
 from .edge_points_preview import PreviewWidget
 from .mesh_preview import MeshWidget
 from .aero_results import AeroResultsWidget
+from .aerof_worker import AerofWorker
 from processing.edge_points import DATA_DIR, extract_points, load_image, make_summary, save_results as export_results
 
 
 class EdgePointsApp(QMainWindow):
     """Desktop controls that call the reusable functions in edge_points.py."""
+
+    # Emitted with run_aerof()'s result when a simulation finishes: result['exodus'] is the Exodus file and
+    # result['forces'] the force history (see processing/aerof.py). The last result is also kept in self.simulation.
+    simulation_finished = Signal(object)
 
     def __init__(self, count=100, output=None, foreground='auto',
                  threshold=None, min_area=25, include_holes=False):
@@ -35,6 +40,9 @@ class EdgePointsApp(QMainWindow):
         self.mask = None
         self.boundaries = []
         self.saved_to = None
+        self.mesh_path = None # the .top mesh of the points on screen, once meshed
+        self.worker = None # the AERO-F run in progress
+        self.simulation = None # run_aerof()'s result for the last finished simulation
         self.setWindowTitle('2D Flow Studio')
         self.resize(1120, 800)
         self.setMinimumSize(820, 600)
@@ -150,9 +158,15 @@ class EdgePointsApp(QMainWindow):
         self.mesh_button = QPushButton('Mesh')
         self.mesh_button.clicked.connect(self.mesh_results)
         self.mesh_button.setEnabled(False)
+        self.run_button = QPushButton('Run simulation')
+        self.run_button.setToolTip('Run AERO-F on the mesh in Docker (meshing first if needed); the results go to '
+                                   'the aerof/ folder next to the mesh')
+        self.run_button.clicked.connect(self.run_simulation)
+        self.run_button.setEnabled(False)
         toolbar.addWidget(self.open_button)
         toolbar.addWidget(self.save_button)
         toolbar.addWidget(self.mesh_button)
+        toolbar.addWidget(self.run_button)
         divider = QFrame()
         divider.setObjectName('divider')
         divider.setFrameShape(QFrame.Shape.VLine)
@@ -260,8 +274,10 @@ class EdgePointsApp(QMainWindow):
         self.count_label.setText(str(self.slider.value()))
         if self.image is None:
             return
+        self.mesh_path = None # the points are changing
         self.save_button.setEnabled(False)
         self.mesh_button.setEnabled(False)
+        self.run_button.setEnabled(False)
         self.status.setText('Updating preview…')
         self.update_timer.start()
 
@@ -278,15 +294,19 @@ class EdgePointsApp(QMainWindow):
                 raise ValueError('No outlines found. Choose a clear silhouette on a plain background.')
         except (ValueError, cv2.error) as error:
             self.boundaries = []
+            self.mesh_path = None
             self.save_button.setEnabled(False)
             self.mesh_button.setEnabled(False)
+            self.run_button.setEnabled(False)
             self.status.setText(str(error))
             self.preview.set_result(self.image, [])
             return
         self.count_label.setText(str(self.slider.value()))
         self.save_button.setEnabled(True)
         self.mesh_button.setEnabled(True)
+        self.run_button.setEnabled(True)
         self.saved_to = None   # results on screen have not been saved yet
+        self.mesh_path = None  # nor meshed
         total = 0
         for boundary in self.boundaries:
             total += len(boundary['points'])
@@ -362,12 +382,77 @@ class EdgePointsApp(QMainWindow):
             QMessageBox.critical(self, 'Could not mesh', str(error))
             self.status.setText('Meshing failed.')
             return
+        self.mesh_path = mesh_path
         self.mesh_preview.setMesh(nodes, triangles, body)
         self.tabs.setCurrentWidget(self.mesh_preview)
         self.status.setText(f"Mesh with {len(nodes)} nodes and {len(tets)} tetrahedra "
                             f"saved to {mesh_path}")
 
+    def run_simulation(self):
+        """Run AERO-F on the current mesh (meshing first if needed) in the background; while it runs, the button
+        stops it. The project goes to the aerof/ folder next to the mesh, as with the --aerof command-line option."""
+        if self.worker is not None:
+            self.stop_simulation()
+            return
+        if self.mesh_path is None:
+            self.mesh_results()
+            if self.mesh_path is None:
+                return
+        self.worker = AerofWorker(self.mesh_path, self.mesh_path.parent / 'aerof', parent=self)
+        self.worker.message.connect(self.show_progress)
+        self.worker.succeeded.connect(self.simulation_succeeded)
+        self.worker.failed.connect(self.simulation_failed)
+        self.worker.finished.connect(self.simulation_ended)
+        self.set_running(True)
+        self.status.setText('Starting AERO-F (checking Docker)…')
+        self.worker.start()
+
+    def stop_simulation(self):
+        if self.worker is not None:
+            self.status.setText('Stopping AERO-F…')
+            self.run_button.setEnabled(False)
+            self.worker.stop()
+
+    def set_running(self, running):
+        """While AERO-F runs, keep the points and the mesh as they are, and turn the run button into Stop."""
+        for widget in (self.open_button, self.slider, self.flip):
+            widget.setEnabled(not running)
+        for button in (self.save_button, self.mesh_button):
+            button.setEnabled(not running and bool(self.boundaries))
+        self.run_button.setText('Stop' if running else 'Run simulation')
+        self.run_button.setEnabled(running or bool(self.boundaries))
+
+    def show_progress(self, text):
+        self.status.setText(text.removeprefix('== '))
+
+    def simulation_succeeded(self, result):
+        self.simulation = result
+        self.status.setText(f"AERO-F {result['simulation']} finished ({result['ranks']} MPI ranks). "
+                            f"Exodus file: {result['exodus']}")
+        self.simulation_finished.emit(result)
+
+    def simulation_failed(self, message):
+        if not message:
+            self.status.setText('AERO-F stopped.')
+            return
+        self.status.setText('AERO-F failed.')
+        QMessageBox.critical(self, 'AERO-F failed', message)
+
+    def simulation_ended(self):
+        self.worker.deleteLater()
+        self.worker = None
+        self.set_running(False)
+
     def closeEvent(self, event):
+        if self.worker is not None:
+            answer = QMessageBox.question(
+                self, 'Stop the simulation?', 'AERO-F is still running. Stop it and close?',
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+            if answer != QMessageBox.StandardButton.Yes:
+                event.ignore()
+                return
+            self.worker.stop()
+            self.worker.wait()
         self.update_timer.stop()
         super().closeEvent(event)
 

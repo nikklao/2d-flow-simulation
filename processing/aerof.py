@@ -36,6 +36,7 @@ import signal
 from string import Template
 import subprocess
 import sys
+import threading
 import uuid
 
 import numpy as np
@@ -62,6 +63,10 @@ class AerofError(RuntimeError):
 
 class AerofTimeout(AerofError):
     """An AERO-F step took longer than its time limit and was stopped."""
+
+
+class AerofCancelled(AerofError):
+    """The run was stopped with AerofRunner.cancel() (e.g. the GUI's Stop button)."""
 
 
 def read_wall_nodes(top_path):
@@ -233,6 +238,9 @@ class AerofRunner:
         self.native = native
         self.image = image
         self.echo = echo
+        self.cancelled = False
+        self.current = None              # (process, container name) of the running script, for cancel()
+        self.lock = threading.Lock()
         if native:
             if not (Path.home() / 'frg' / 'aero_env.sh').is_file():
                 raise AerofError('native=True needs an AERO-F build with ~/frg/aero_env.sh; use Docker instead.')
@@ -263,11 +271,15 @@ class AerofRunner:
         name = f'aerof-{uuid.uuid4().hex[:8]}'
         command = self.command(project, workdir, script, env, name)
         sys.stdout.flush()   # print our messages before the script's output, also when output goes to a file
-        if self.native:
-            # Own process group, so stop() can end the script together with mpirun or sower.
-            process = subprocess.Popen(command, env={**os.environ, **env}, start_new_session=True)
-        else:
-            process = subprocess.Popen(command)
+        with self.lock:
+            if self.cancelled:
+                raise AerofCancelled('The AERO-F run was stopped.')
+            if self.native:
+                # Own process group, so stop() can end the script together with mpirun or sower.
+                process = subprocess.Popen(command, env={**os.environ, **env}, start_new_session=True)
+            else:
+                process = subprocess.Popen(command)
+            self.current = (process, name)
         try:
             returncode = process.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -276,6 +288,11 @@ class AerofRunner:
         except KeyboardInterrupt:
             self.stop(process, name)
             raise
+        finally:
+            with self.lock:
+                self.current = None
+        if self.cancelled:
+            raise AerofCancelled('The AERO-F run was stopped.')
         if returncode == 125 and not self.native:   # docker run's code for "could not start the container"
             raise AerofError(f'Docker could not start the container for {script} (its message is above). If it says '
                              'the path is not shared, move the project into a folder Docker Desktop shares, or add '
@@ -286,15 +303,29 @@ class AerofRunner:
     def stop(self, process, name):
         """Stop a running script: the container by name (stopping the docker client alone leaves it running)."""
         if self.native:
-            os.killpg(process.pid, signal.SIGKILL)
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:   # it had just finished
+                pass
         else:
             subprocess.run(['docker', 'kill', name], capture_output=True)
             process.kill()
         process.wait()
 
+    def cancel(self):
+        """Stop the running script and do not start any more; run() then raises AerofCancelled.
+
+        Safe to call from another thread, e.g. a GUI's while run_aerof() runs in a worker thread.
+        """
+        with self.lock:
+            self.cancelled = True
+            current = self.current
+        if current is not None:
+            self.stop(*current)
+
 
 def run_aerof(mesh_path, project, simulation='pitching', case=None, ranks=None, native=False, image=IMAGE,
-              echo=print):
+              echo=print, runner=None):
     """Set up the case for this mesh, preprocess, run one simulation and post-process it; return the output paths.
 
     simulation is 'steady', 'unsteady' or 'pitching'. A simulation that starts from another one's solution (pitching
@@ -303,6 +334,8 @@ def run_aerof(mesh_path, project, simulation='pitching', case=None, ranks=None, 
     number of CPUs Docker can use, up to MAX_DEFAULT_RANKS. Results differ slightly between rank counts (on the cow
     mesh, by up to 0.003% in the steady forces and 0.03% of the peak pitching lift), so compare runs with the same
     count.
+    runner is an AerofRunner to use instead of a new one (native and image are then ignored); keep it to be able to
+    stop the run from another thread with runner.cancel().
     Returns {'case': case folder, 'simulation', 'ranks', 'exodus', 'forces', 'log', 'references': this simulation's
     outputs, 'runs': {simulation: outputs} for every simulation run}.
     """
@@ -310,7 +343,9 @@ def run_aerof(mesh_path, project, simulation='pitching', case=None, ranks=None, 
         raise ValueError(f'simulation must be one of {SIMULATIONS}.')
     if ranks is not None and (isinstance(ranks, bool) or not isinstance(ranks, int) or ranks < 1):
         raise ValueError(f'ranks must be a whole number, at least 1 (got {ranks!r}).')
-    runner = AerofRunner(native=native, image=image, echo=echo)
+    if runner is None:
+        runner = AerofRunner(native=native, image=image, echo=echo)
+    native = runner.native
     if ranks is None:
         ranks = choose_ranks(runner.cpus)
     elif ranks > runner.cpus:

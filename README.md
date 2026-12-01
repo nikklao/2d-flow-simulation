@@ -51,7 +51,13 @@ python app/main.py
    `annotated.png`, and `mask.png`; the mesh is written as `<image name>.top` in the same
    folder. A mesh preview appears in the **Mesh** tab. The **Points** tab returns to the
    outline preview.
-5. To use a different folder, click **Save to…** and choose one; confirm replacement if
+5. Click **Run simulation** to run AERO-F on the mesh in Docker (it meshes first if
+   needed; Docker Desktop must be running). It runs the `pitching` simulation (see
+   [Running AERO-F on a mesh](#running-aero-f-on-a-mesh)) in the background, shows its
+   progress in the status bar, and writes the project to `aerof/` next to the mesh. While
+   it runs, the button reads **Stop**. The solver's own output goes to the terminal the
+   app was started from, and to `log.<simulation>.out` in the case folder.
+6. To use a different folder, click **Save to…** and choose one; confirm replacement if
    it already contains result files. The current points are saved there right away, and
    later saves and meshes go to that folder for the rest of the session.
 
