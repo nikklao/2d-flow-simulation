@@ -6,11 +6,13 @@ import cv2
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLabel,
-    QMainWindow, QMessageBox, QPushButton, QSlider, QTabWidget, QVBoxLayout, QWidget,
+    QFrame, QMainWindow, QMessageBox, QPushButton, QSlider, QTabWidget,
+    QVBoxLayout, QWidget,
 )
 
 from .edge_points_preview import PreviewWidget
 from .mesh_preview import MeshWidget
+from .aero_results import AeroResultsWidget
 from processing.edge_points import DATA_DIR, extract_points, load_image, make_summary, save_results as export_results
 
 
@@ -35,37 +37,82 @@ class EdgePointsApp(QMainWindow):
         self.mask = None
         self.boundaries = []
         self.saved_to = None
-        self.setWindowTitle('Image Edge Points')
-        self.resize(960, 720)
-        self.setMinimumSize(720, 480)
+        self.setWindowTitle('2D Flow Studio')
+        self.resize(1120, 800)
+        self.setMinimumSize(820, 600)
         self.apply_style()
         self.create_widgets(count)
         self.connect_updates()
 
     def apply_style(self):
         """Set the colors and appearance of the window controls."""
-        # Explicit colors keep controls readable in both macOS appearance modes.
         self.setStyleSheet('''
-            QMainWindow, QWidget#content { background: #f6f7f9; }
-            QLabel { color: #243142; background: transparent; }
+            QMainWindow, QWidget#content { background: #f3f6fb; }
+            QLabel { color: #26364a; background: transparent; }
+            QLabel#appTitle { color: #15253b; font-size: 23px; font-weight: 700; }
+            QLabel#appSubtitle { color: #718096; font-size: 12px; }
+            QLabel#sectionTitle { color: #24364b; font-size: 13px; font-weight: 650; }
+            QLabel#mutedLabel { color: #78879a; font-size: 11px; }
+            QLabel#countBadge {
+                color: #1d4ed8; background: #eaf1ff; border: 1px solid #d5e2ff;
+                border-radius: 7px; padding: 5px 10px; font-weight: 700;
+            }
+            QLabel#metricCard {
+                color: #1d4ed8; background: #f5f8ff; border: 1px solid #e1e9f8;
+                border-radius: 8px; padding: 10px; font-size: 12px; font-weight: 650;
+            }
+            QFrame#panel {
+                background: #ffffff; border: 1px solid #e1e7f0; border-radius: 11px;
+            }
+            QFrame#divider { color: #e5eaf1; background: #e5eaf1; max-width: 1px; }
             QPushButton, QComboBox {
-                color: #243142; background: white; border: 1px solid #cbd2dc;
-                border-radius: 5px; padding: 7px 10px;
+                color: #34445a; background: #ffffff; border: 1px solid #d7e0eb;
+                border-radius: 7px; padding: 8px 13px; min-height: 18px;
             }
-            QPushButton:hover { background: #edf3ff; }
-            QPushButton:disabled { color: #8c96a4; background: #edf0f4; }
-            QComboBox QAbstractItemView { color: #243142; background: white; }
-            QSlider::groove:horizontal { height: 6px; background: #d7dde6; border-radius: 3px; }
+            QPushButton:hover, QComboBox:hover { background: #f5f8ff; border-color: #b7c8e5; }
+            QPushButton:pressed { background: #eaf1ff; }
+            QPushButton:disabled { color: #9aa6b5; background: #f1f3f6; border-color: #e3e7ed; }
+            QPushButton[primary="true"] {
+                color: #ffffff; background: #2563eb; border-color: #2563eb; font-weight: 600;
+            }
+            QPushButton[primary="true"]:hover { background: #1d4ed8; border-color: #1d4ed8; }
+            QComboBox QAbstractItemView {
+                color: #26364a; background: white; selection-background-color: #eaf1ff;
+                selection-color: #1d4ed8; border: 1px solid #d7e0eb;
+            }
+            QSlider::groove:horizontal { height: 5px; background: #e1e7f0; border-radius: 3px; }
             QSlider::handle:horizontal {
-                width: 16px; margin: -5px 0; background: #2563eb; border-radius: 8px;
+                width: 17px; margin: -6px 0; background: #2563eb;
+                border: 2px solid #ffffff; border-radius: 9px;
             }
-            QCheckBox { color: #243142; }
-            QTabWidget::pane { border: 1px solid #cbd2dc; }
+            QCheckBox { color: #43536a; spacing: 7px; }
+            QCheckBox::indicator {
+                width: 16px; height: 16px; border: 1px solid #cbd5e1;
+                border-radius: 4px; background: #ffffff;
+            }
+            QCheckBox::indicator:checked { background: #2563eb; border-color: #2563eb; }
+            QTabWidget::pane {
+                background: #ffffff; border: 1px solid #e1e7f0; border-radius: 9px;
+                top: -1px;
+            }
             QTabBar::tab {
-                color: #243142; background: #e4e8ee; border: 1px solid #cbd2dc;
-                border-bottom: none; border-radius: 4px 4px 0 0; padding: 6px 14px; margin-right: 2px;
+                color: #718096; background: transparent; border: none;
+                border-bottom: 2px solid transparent; padding: 9px 16px; margin-right: 5px;
             }
-            QTabBar::tab:selected { background: white; }
+            QTabBar::tab:hover { color: #2563eb; }
+            QTabBar::tab:selected { color: #1d4ed8; border-bottom-color: #2563eb; font-weight: 650; }
+            QLabel#statusBar {
+                color: #52647a; background: #eaf0f7; border: 1px solid #e0e7f0;
+                border-radius: 7px; padding: 8px 11px;
+            }
+            QTableWidget {
+                color: #34445a; background: #ffffff; alternate-background-color: #f7f9fc;
+                border: 1px solid #e1e7f0; border-radius: 7px; gridline-color: #edf1f6;
+            }
+            QHeaderView::section {
+                color: #63748a; background: #f5f7fb; border: none;
+                border-bottom: 1px solid #e1e7f0; padding: 7px; font-weight: 600;
+            }
         ''')
 
     def create_widgets(self, count):
@@ -74,10 +121,29 @@ class EdgePointsApp(QMainWindow):
         content.setObjectName('content')
         self.setCentralWidget(content)
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(12)
-        toolbar = QHBoxLayout()
+        layout.setContentsMargins(24, 20, 24, 18)
+        layout.setSpacing(13)
+
+        heading = QHBoxLayout()
+        title_block = QVBoxLayout()
+        title = QLabel('2D Flow Sim')
+        title.setObjectName('appTitle')
+        subtitle = QLabel('Prepare silhouettes, build meshes, and inspect aerodynamic results')
+        subtitle.setObjectName('appSubtitle')
+        title_block.setSpacing(2)
+        title_block.addWidget(title)
+        title_block.addWidget(subtitle)
+        heading.addLayout(title_block)
+        heading.addStretch()
+        layout.addLayout(heading)
+
+        toolbar_panel = QFrame()
+        toolbar_panel.setObjectName('panel')
+        toolbar = QHBoxLayout(toolbar_panel)
+        toolbar.setContentsMargins(12, 10, 12, 10)
+        toolbar.setSpacing(8)
         self.open_button = QPushButton('Open image…')
+        self.open_button.setProperty('primary', True)
         self.open_button.clicked.connect(self.open_image)
         self.save_button = QPushButton('Save to…')
         self.save_button.setToolTip('Choose a different folder for the results (default: data/image_name/)')
@@ -89,24 +155,46 @@ class EdgePointsApp(QMainWindow):
         toolbar.addWidget(self.open_button)
         toolbar.addWidget(self.save_button)
         toolbar.addWidget(self.mesh_button)
-        toolbar.addSpacing(16)
-        toolbar.addWidget(QLabel('Trailing edge:'))
+        divider = QFrame()
+        divider.setObjectName('divider')
+        divider.setFrameShape(QFrame.Shape.VLine)
+        toolbar.addWidget(divider)
+        direction_label = QLabel('Trailing edge')
+        direction_label.setObjectName('mutedLabel')
+        toolbar.addWidget(direction_label)
         self.direction = QComboBox()
         self.direction.addItems(['right', 'left', 'up', 'down'])
         self.direction.setCurrentText(self.trailing_edge)
         toolbar.addWidget(self.direction)
-        toolbar.addSpacing(16)
+        toolbar.addSpacing(4)
         self.flip = QCheckBox('Flip horizontally')
         self.flip.setToolTip('Mirror the image left-right so the flow runs from left to right')
         toolbar.addWidget(self.flip)
         toolbar.addStretch()
-        layout.addLayout(toolbar)
-        self.filename = QLabel('Choose a silhouette image to begin.')
-        self.filename.setWordWrap(True)
-        layout.addWidget(self.filename)
+        layout.addWidget(toolbar_panel)
 
+        image_panel = QFrame()
+        image_panel.setObjectName('panel')
+        image_row = QHBoxLayout(image_panel)
+        image_row.setContentsMargins(14, 8, 14, 8)
+        image_row.setSpacing(9)
+        image_label = QLabel('IMAGE')
+        image_label.setObjectName('mutedLabel')
+        image_row.addWidget(image_label)
+        self.filename = QLabel('Choose a silhouette image to begin')
+        self.filename.setObjectName('sectionTitle')
+        self.filename.setWordWrap(True)
+        image_row.addWidget(self.filename, 1)
+        layout.addWidget(image_panel)
+
+        points_panel = QFrame()
+        points_panel.setObjectName('panel')
         controls = QHBoxLayout()
-        controls.addWidget(QLabel('Points per outline'))
+        controls.setContentsMargins(14, 9, 14, 9)
+        controls.setSpacing(12)
+        point_label = QLabel('Points per outline')
+        point_label.setObjectName('sectionTitle')
+        controls.addWidget(point_label)
         self.slider = QSlider(Qt.Orientation.Horizontal)
         self.slider.setRange(3, max(1000, count))
         self.slider.setValue(count)
@@ -116,16 +204,24 @@ class EdgePointsApp(QMainWindow):
         self.count_label = QLabel(str(count))
         self.count_label.setMinimumWidth(42)
         self.count_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.count_label.setObjectName('countBadge')
         controls.addWidget(self.count_label)
-        layout.addLayout(controls)
-        layout.addWidget(QLabel('Red: boundary points     Blue: trailing-edge point (point 0)'))
+        points_panel.setLayout(controls)
+        layout.addWidget(points_panel)
+
+        legend = QLabel('Red: boundary points     Blue: trailing-edge point (point 0)')
+        legend.setObjectName('mutedLabel')
+        layout.addWidget(legend)
         self.preview = PreviewWidget()
         self.mesh_preview = MeshWidget()
+        self.aero_results = AeroResultsWidget()
         self.tabs = QTabWidget()
         self.tabs.addTab(self.preview, 'Points')
         self.tabs.addTab(self.mesh_preview, 'Mesh')
+        self.tabs.addTab(self.aero_results, 'Aerodynamics')
         layout.addWidget(self.tabs, 1)
         self.status = QLabel('Open an image, then move the slider.')
+        self.status.setObjectName('statusBar')
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
 
@@ -294,7 +390,7 @@ def launch_gui(count=100, output=None, foreground='auto', threshold=None,
     owns_application = application is None
     if owns_application:
         application = QApplication(sys.argv[:1])
-    application.setApplicationName('Image Edge Points')
+    application.setApplicationName('2D Flow Studio')
     window = EdgePointsApp(
         count=count, output=output, foreground=foreground, threshold=threshold,
         min_area=min_area, include_holes=include_holes, trailing_edge=trailing_edge)

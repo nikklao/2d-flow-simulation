@@ -1,8 +1,9 @@
 # Airfoil edge points
 
 Open a filled silhouette, preview evenly spaced points along its outline, export
-coordinates and images, and generate a mesh for a 2D flow simulation with AERO-F. The
-flow solver is not compiled here: it is provided as a container image that GitHub
+coordinates and images, and generate a mesh for a 2D flow simulation with AERO-F. 
+Its Aerodynamics tab can plot pressure samples and estimate pressure forces from a CSV.
+The flow solver is not compiled here: it is provided as a container image that GitHub
 builds from `docker/Dockerfile` (see [Flow solver (AERO-F)](#flow-solver-aero-f)).
 
 ## Setup
@@ -12,6 +13,9 @@ step (Docker Desktop must be installed and running):
 
 ```bash
 scripts/setup.sh                                               # Linux or macOS
+```
+
+```bash
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1     # Windows
 ```
 
@@ -53,6 +57,17 @@ python app/main.py
 
 The preview may be resized without changing exported coordinates; coordinates use the
 original image's pixel grid.
+
+### Aerodynamics tab
+
+The tab loads a CSV of **already extracted** surface pressure samples. It does not run
+the solver or parse AERO-F result files.  Required columns are `x`, `y`, and `pressure`;
+an angle column is optional for a single case. For multiple cases, use
+`angle_of_attack_deg` (also accepted: `angle_of_attack`, `alpha`, or `aoa`). Each angle's
+rows must list one closed body contour in boundary order; do not repeat the first point
+at the end. Use mesh coordinates in metres (x right, y up) and gauge pressure in pascals.
+
+The tab calculates pressure forces and plots them against angle of attack
 
 ## Command-line use
 
@@ -126,6 +141,8 @@ Open a shell in the container from anywhere inside the repository:
 
 ```bash
 scripts/aerof.sh                                               # Linux or macOS
+```
+```bash
 powershell -ExecutionPolicy Bypass -File scripts\aerof.ps1     # Windows
 ```
 
@@ -220,8 +237,9 @@ FRG's own AERO-F build (`~/frg/aero_env.sh`), `--native` uses it instead of Dock
 ## Folder layout
 
 - `app/`: launcher and command-line options.
-- `gui/`: window controls and preview drawing.
-- `processing/`: image loading, sampling, meshing, exports, and running AERO-F (`aerof.py`).
+- `gui/`: desktop interface, previews, and aerodynamic plots.
+- `processing/`: image loading, sampling, meshing, exports, pressure-force analysis, and running
+  AERO-F (`aerof.py`).
 - `aerof/`: the AERO-F case templates: the decks (`FluidFile.steady`, `.unsteady`,
   `.pitching`) and the prepro/run/postpro/clean scripts.
 - `examples/`: sample silhouettes, and their point results in `examples/results/`.
