@@ -1,7 +1,7 @@
 """mesh the points from edge_points() into a one tetrahedron thick AERO-F compatible .top file
 
 the input is an (n, 2) array of outline points from edge_points(), with y increasing downward,
-ordered along the outline, with point 0 at the trailing edge (the direction chosen by the user)
+ordered along the outline, with point 0 at the trailing edge (the outline's rightmost point)
 
 conventions and assumptions are listed at the bottom of the file
 """

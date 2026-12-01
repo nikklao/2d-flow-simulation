@@ -98,11 +98,10 @@ class TestGui:
         assert (destination / 'annotated.png').is_file()
         assert (destination / 'mask.png').is_file()
 
-    def test_direction_change_selects_other_tip(self):
+    def test_flip_makes_the_other_tip_the_trailing_edge(self):
         self.window.load_path(self.image_path)
-        self.window.direction.setCurrentText('left')
-        self.window.update_preview()
-        np.testing.assert_array_equal(self.window.boundaries[0]['points'][0], [100, 300])
+        self.window.flip.setChecked(True)   # the left tip at x = 100 moves to x = 1199 - 100
+        np.testing.assert_array_equal(self.window.boundaries[0]['points'][0], [1099, 300])
 
     def test_save_matches_preview_if_source_changes_on_disk(self):
         self.window.load_path(self.image_path)

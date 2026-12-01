@@ -42,16 +42,16 @@ python app/main.py
 1. Click **Open image…** and choose a filled silhouette. Sample images are in
    `examples/`.
 2. Set **Points per outline** with the slider. The preview updates as you change it.
-3. Set **Trailing edge** to the direction of the airfoil's trailing tip. The blue point
-   marks this tip and is point 0; the other boundary points are red.
-4. If needed, use **Flip horizontally** to mirror the image. This changes the image and
-   point coordinates used for export and meshing.
-5. Click **Mesh** to mesh the largest detected outline. The point results and the mesh
+3. The flow runs from left to right, so the trailing edge is the outline's rightmost point.
+   The blue point marks it and is point 0; the other boundary points are red. If the
+   trailing edge points left, check **Flip horizontally** to mirror the image. This changes
+   the image and point coordinates used for export and meshing.
+4. Click **Mesh** to mesh the largest detected outline. The point results and the mesh
    are saved in `data/image_name/` by default. Exports include `points.csv`, `summary.json`,
    `annotated.png`, and `mask.png`; the mesh is written as `<image name>.top` in the same
    folder. A mesh preview appears in the **Mesh** tab. The **Points** tab returns to the
    outline preview.
-6. To use a different folder, click **Save to…** and choose one; confirm replacement if
+5. To use a different folder, click **Save to…** and choose one; confirm replacement if
    it already contains result files. The current points are saved there right away, and
    later saves and meshes go to that folder for the rest of the session.
 
@@ -88,12 +88,13 @@ python app/main.py examples/cambered.png --count 100 --mesh data/cambered/camber
 Add `--view-mesh` to open the generated mesh in Gmsh (launches external app).
 
 Use `--spacing 10` instead of `--count 100` to choose approximate pixel spacing.
-Other extraction options include `--trailing-edge left`, `--foreground dark` (or
-`light`), `--threshold 150`, `--min-area 100`, and `--include-holes`. Run the launcher
-with `--help` to see all command-line options.
+Other extraction options include `--foreground dark` (or `light`), `--threshold 150`,
+`--min-area 100`, and `--include-holes`. Run the launcher with `--help` to see all
+command-line options.
 
 Exports are `points.csv`, `summary.json`, `annotated.png`, and `mask.png`.
-CSV columns are `outline_id,point_id,x,y`. Point 0 is the selected trailing edge.
+CSV columns are `outline_id,point_id,x,y`. Point 0 is the trailing edge, the outline's
+rightmost point (the flow runs from left to right).
 Coordinates use original image pixels: origin at top left, x right, y down.
 The closing point is not repeated. Command-line runs replace files in the chosen
 output folder. The `.top` mesh is built from the largest outline and represents a
@@ -253,6 +254,7 @@ FRG's own AERO-F build (`~/frg/aero_env.sh`), `--native` uses it instead of Dock
 
 Use clear filled shapes on plain contrasting backgrounds. Photos, shadows,
 textures, thick outlines, and clipped shapes may need preprocessing. Images must
-be 8-bit; transparent images are composited on white. The trailing edge is
-estimated from the selected extreme of the pixel outline, not a subpixel
-aerodynamic calculation. Pixel coordinates are not physical dimensions.
+be 8-bit; transparent images are composited on white. The trailing edge is the
+rightmost point of the pixel outline, not a subpixel aerodynamic calculation, so
+mirror images whose trailing edge points left (the GUI's **Flip horizontally**) and
+rotate those drawn vertically. Pixel coordinates are not physical dimensions.

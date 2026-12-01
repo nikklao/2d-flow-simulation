@@ -15,8 +15,6 @@ def cli(argv=None):
     density = parser.add_mutually_exclusive_group()
     density.add_argument('--spacing', type=float, default=10, help='Approximate pixel spacing (default: 10).')
     density.add_argument('--count', type=int, help='Exact number of points per outline, at least 3.')
-    parser.add_argument('--trailing-edge', choices=['right', 'left', 'up', 'down'],
-                        default='right', help='Direction of the trailing tip (default: right); always point 0.')
     parser.add_argument('--foreground', choices=['auto', 'dark', 'light'], default='auto')
     parser.add_argument('--threshold', type=int, choices=range(256), metavar='0..255', help='Override automatic brightness threshold.')
     parser.add_argument('--min-area', type=float, default=25, help='Ignore outlines smaller than this pixel area.')
@@ -46,14 +44,14 @@ def cli(argv=None):
         return launch_gui(count=count,
                           output=args.output, foreground=args.foreground,
                           threshold=args.threshold, min_area=args.min_area,
-                          include_holes=args.include_holes, trailing_edge=args.trailing_edge)
+                          include_holes=args.include_holes)
     if args.output is None:
         args.output = DATA_DIR / args.image.stem
     try:
         result = main(args.image, count=args.count, output=args.output,
                       spacing=args.spacing, foreground=args.foreground,
                       threshold=args.threshold, min_area=args.min_area,
-                      include_holes=args.include_holes, trailing_edge=args.trailing_edge)
+                      include_holes=args.include_holes)
     except (ValueError, OSError) as error:
         parser.error(str(error))
     print(f"Found {len(result['boundaries'])} outline(s); placed {result['summary']['total_points']} points.")

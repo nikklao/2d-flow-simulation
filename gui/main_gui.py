@@ -5,7 +5,7 @@ import sys
 import cv2
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLabel,
+    QApplication, QCheckBox, QFileDialog, QHBoxLayout, QLabel,
     QFrame, QMainWindow, QMessageBox, QPushButton, QSlider, QTabWidget,
     QVBoxLayout, QWidget,
 )
@@ -20,8 +20,7 @@ class EdgePointsApp(QMainWindow):
     """Desktop controls that call the reusable functions in edge_points.py."""
 
     def __init__(self, count=100, output=None, foreground='auto',
-                 threshold=None, min_area=25, include_holes=False,
-                 trailing_edge='right'):
+                 threshold=None, min_area=25, include_holes=False):
         super().__init__()
         if not isinstance(count, int) or isinstance(count, bool) or count < 3:
             raise ValueError('Point count must be an integer of at least 3.')
@@ -30,7 +29,6 @@ class EdgePointsApp(QMainWindow):
         self.threshold = threshold
         self.min_area = min_area
         self.include_holes = include_holes
-        self.trailing_edge = trailing_edge
         self.image_path = None
         self.source_image = None # image loaded by user
         self.image = None # mirror of image if "Flip" is checked
@@ -159,16 +157,9 @@ class EdgePointsApp(QMainWindow):
         divider.setObjectName('divider')
         divider.setFrameShape(QFrame.Shape.VLine)
         toolbar.addWidget(divider)
-        direction_label = QLabel('Trailing edge')
-        direction_label.setObjectName('mutedLabel')
-        toolbar.addWidget(direction_label)
-        self.direction = QComboBox()
-        self.direction.addItems(['right', 'left', 'up', 'down'])
-        self.direction.setCurrentText(self.trailing_edge)
-        toolbar.addWidget(self.direction)
-        toolbar.addSpacing(4)
         self.flip = QCheckBox('Flip horizontally')
-        self.flip.setToolTip('Mirror the image left-right so the flow runs from left to right')
+        self.flip.setToolTip('Mirror the image left-right. The flow runs from left to right, so the trailing edge '
+                             'must be the rightmost point.')
         toolbar.addWidget(self.flip)
         toolbar.addStretch()
         layout.addWidget(toolbar_panel)
@@ -209,7 +200,7 @@ class EdgePointsApp(QMainWindow):
         points_panel.setLayout(controls)
         layout.addWidget(points_panel)
 
-        legend = QLabel('Red: boundary points     Blue: trailing-edge point (point 0)')
+        legend = QLabel('Red: boundary points     Blue: trailing edge, the rightmost point (point 0)')
         legend.setObjectName('mutedLabel')
         layout.addWidget(legend)
         self.preview = PreviewWidget()
@@ -235,7 +226,6 @@ class EdgePointsApp(QMainWindow):
         self.update_timer.setInterval(120)
         self.update_timer.timeout.connect(self.update_preview)
         self.slider.valueChanged.connect(self.schedule_update)
-        self.direction.currentTextChanged.connect(self.schedule_update)
         self.flip.toggled.connect(self.flip_image)
 
     def open_image(self):
@@ -282,7 +272,6 @@ class EdgePointsApp(QMainWindow):
         try:
             self.mask, self.boundaries = extract_points(
                 self.image, count=self.slider.value(),
-                trailing_edge=self.direction.currentText(),
                 foreground=self.foreground, threshold=self.threshold,
                 min_area=self.min_area, include_holes=self.include_holes)
             if not self.boundaries:
@@ -317,7 +306,7 @@ class EdgePointsApp(QMainWindow):
         if not self.boundaries:
             return
         destination = self.output_folder()
-        summary = make_summary(self.image_path, self.image, self.boundaries, self.direction.currentText())
+        summary = make_summary(self.image_path, self.image, self.boundaries)
         summary['flipped_horizontally'] = self.flip.isChecked()
         try:
             export_results(self.image, self.mask, self.boundaries, summary, destination)
@@ -384,7 +373,7 @@ class EdgePointsApp(QMainWindow):
 
 
 def launch_gui(count=100, output=None, foreground='auto', threshold=None,
-               min_area=25, include_holes=False, trailing_edge='right'):
+               min_area=25, include_holes=False):
     """Open the slider interface. Importing the module does not open a window."""
     application = QApplication.instance()
     owns_application = application is None
@@ -393,7 +382,7 @@ def launch_gui(count=100, output=None, foreground='auto', threshold=None,
     application.setApplicationName('2D Flow Studio')
     window = EdgePointsApp(
         count=count, output=output, foreground=foreground, threshold=threshold,
-        min_area=min_area, include_holes=include_holes, trailing_edge=trailing_edge)
+        min_area=min_area, include_holes=include_holes)
     window.show()
     if owns_application:
         return application.exec()

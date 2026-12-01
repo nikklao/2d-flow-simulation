@@ -26,13 +26,10 @@ class TestSampling:
                 np.testing.assert_array_equal(points[0], [100, 20])
                 assert points.tolist().count([100, 20]) == 1
 
-    def test_flat_edge_and_directions(self):
+    def test_flat_right_edge_starts_at_its_middle(self):
         vertices = np.array([[0, 0], [10, 0], [10, 5], [10, 10], [0, 10]])
         points, _ = sample_contour(vertices, count=9)
         np.testing.assert_array_equal(points[0], [10, 5])
-        for direction, axis, extreme in [('left', 0, 0), ('up', 1, 0), ('down', 1, 10)]:
-            points, _ = sample_contour(vertices, count=9, trailing_edge=direction)
-            assert points[0, axis] == extreme
 
     def test_image_extraction_with_count_and_spacing(self):
         image = np.full((80, 160, 3), 255, dtype=np.uint8)
@@ -162,10 +159,10 @@ class TestMain:
 
     def test_cli_forwards_options(self):
         with contextlib.redirect_stdout(io.StringIO()):
-            result = cli([str(self.image_path), '--count', '11', '--trailing-edge', 'left',
-                          '--output', str(self.folder / 'cli_results')])
+            result = cli([str(self.image_path), '--count', '11', '--output', str(self.folder / 'cli_results')])
         assert result['boundaries'][0]['points'].shape == (11, 2)
-        np.testing.assert_array_equal(result['boundaries'][0]['points'][0], [10, 40])
+        np.testing.assert_array_equal(result['boundaries'][0]['points'][0], [145, 40])   # the rightmost point
+        assert (self.folder / 'cli_results' / 'points.csv').is_file()
 
     def test_blank_and_unsupported_images_raise_value_error(self):
         for pixels in (np.full((80, 160, 3), 255, dtype=np.uint8),
@@ -179,8 +176,6 @@ class TestMain:
             main(self.image_path, output=None, count=3.5)
         with pytest.raises(ValueError):
             main(self.image_path, output=None, foreground='invalid')
-        with pytest.raises(ValueError):
-            main(self.image_path, output=None, trailing_edge='invalid')
         with pytest.raises(ValueError):
             main(self.image_path, output=None, threshold=300)
         with pytest.raises(ValueError):

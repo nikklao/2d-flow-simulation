@@ -10,40 +10,24 @@ import numpy as np
 DATA_DIR = Path(__file__).resolve().parents[1] / 'data' # default output folder
 
 
-def trailing_edge_index(vertices, direction='right'):
-    """Find a contour vertex at the extreme in the chosen image direction.
+def trailing_edge_index(vertices):
+    """Find the trailing edge: the rightmost contour vertex (the flow runs from left to right).
 
-    For a flat extreme, use the vertex nearest the middle of that edge.
+    For a flat (vertical) right edge, use the vertex nearest the middle of that edge.
     This is a geometric tip estimate from the thresholded pixel boundary.
     """
-    if direction in ('right', 'left'):
-        axis = 0  # x coordinates
-    elif direction in ('up', 'down'):
-        axis = 1  # y coordinates
-    else:
-        raise ValueError('Trailing edge direction must be right, left, up, or down.')
+    rightmost = max(vertex[0] for vertex in vertices)
 
-    coordinates = []
-    for vertex in vertices:
-        coordinates.append(vertex[axis])
-    if direction in ('right', 'down'):
-        extreme = max(coordinates)
-    else:
-        extreme = min(coordinates)
-
-    # For a flat tip, find the middle of its other coordinate range.
-    edge_coordinates = []
-    for vertex in vertices:
-        if vertex[axis] == extreme:
-            edge_coordinates.append(vertex[1 - axis])
-    midpoint = (min(edge_coordinates) + max(edge_coordinates)) / 2
+    # For a flat tip, find the middle of its y range.
+    edge_ys = [vertex[1] for vertex in vertices if vertex[0] == rightmost]
+    midpoint = (min(edge_ys) + max(edge_ys)) / 2
 
     tip_index = 0
     smallest_distance = math.inf
     for index in range(len(vertices)):
-        vertex = vertices[index]
-        if vertex[axis] == extreme:
-            distance = abs(vertex[1 - axis] - midpoint)
+        x, y = vertices[index]
+        if x == rightmost:
+            distance = abs(y - midpoint)
             if distance < smallest_distance:
                 smallest_distance = distance
                 tip_index = index
@@ -61,8 +45,8 @@ def validate_sampling(spacing, count):
             raise ValueError('Point count must be an integer of at least 3.')
 
 
-def sample_contour(contour, spacing=10.0, count=None, trailing_edge='right'):
-    """Sample by arc length, starting exactly at the calculated trailing edge."""
+def sample_contour(contour, spacing=10.0, count=None):
+    """Sample by arc length, starting exactly at the trailing edge (the rightmost point)."""
     validate_sampling(spacing, count)
     # OpenCV stores coordinates in a nested array. Convert it to [x, y] lists.
     vertices = contour.reshape(-1, 2).astype(float).tolist()
@@ -72,7 +56,7 @@ def sample_contour(contour, spacing=10.0, count=None, trailing_edge='right'):
         if not math.isfinite(x) or not math.isfinite(y):
             raise ValueError('Outline coordinates must be finite numbers.')
 
-    tip_index = trailing_edge_index(vertices, trailing_edge)
+    tip_index = trailing_edge_index(vertices)
     vertices = vertices[tip_index:] + vertices[:tip_index]
     closed_outline = vertices + [vertices[0]]
 
@@ -121,8 +105,7 @@ def sample_contour(contour, spacing=10.0, count=None, trailing_edge='right'):
 
 
 def extract_points(image, foreground='auto', threshold=None, min_area=25,
-                   include_holes=False, spacing=10.0, count=None,
-                   trailing_edge='right'):
+                   include_holes=False, spacing=10.0, count=None):
     """Return a mask and boundaries from an 8-bit BGR image array.
 
     Use load_image() first for files, grayscale images, or transparent images.
@@ -138,8 +121,6 @@ def extract_points(image, foreground='auto', threshold=None, min_area=25,
     validate_sampling(spacing, count)
     if foreground not in ('auto', 'dark', 'light'):
         raise ValueError('Foreground must be auto, dark, or light.')
-    if trailing_edge not in ('right', 'left', 'up', 'down'):
-        raise ValueError('Trailing edge direction must be right, left, up, or down.')
     if threshold is not None:
         if not isinstance(threshold, (int, np.integer)):
             raise ValueError('Threshold must be an integer from 0 to 255.')
@@ -178,7 +159,7 @@ def extract_points(image, foreground='auto', threshold=None, min_area=25,
     large_contours.sort(key=cv2.contourArea, reverse=True)
     boundaries = []
     for contour in large_contours:
-        points, perimeter = sample_contour(contour, spacing, count, trailing_edge)
+        points, perimeter = sample_contour(contour, spacing, count)
         boundaries.append({'points': points, 'perimeter': perimeter,
                            'area': abs(float(cv2.contourArea(contour)))})
     return mask, boundaries
@@ -207,12 +188,12 @@ def load_image(image_path):
 
 
 def main(image_path, count=None, output='output', spacing=10.0,
-         foreground='auto', threshold=None, min_area=25, include_holes=False,
-         trailing_edge='right'):
+         foreground='auto', threshold=None, min_area=25, include_holes=False):
     """Load an image and return its points, mask, summary, and output folder.
 
     count is the number of points per outline. If omitted, spacing is used.
-    Point 0 is the trailing edge. Set output=None to skip saving files.
+    Point 0 is the trailing edge, the rightmost point: the flow runs from left to right, so mirror images whose
+    trailing edge points left. Set output=None to skip saving files.
     Example: result = main('airfoil.png', count=100, output=None)
     The largest outline is result['boundaries'][0]['points'], an (N, 2) array.
     """
@@ -220,18 +201,17 @@ def main(image_path, count=None, output='output', spacing=10.0,
     image = load_image(image_path)
     mask, boundaries = extract_points(
         image, foreground=foreground, threshold=threshold, min_area=min_area,
-        include_holes=include_holes, spacing=spacing, count=count,
-        trailing_edge=trailing_edge)
+        include_holes=include_holes, spacing=spacing, count=count)
     if not boundaries:
         raise ValueError('No outlines found. Try foreground="dark"/"light" or a different threshold.')
-    summary = make_summary(image_path, image, boundaries, trailing_edge)
+    summary = make_summary(image_path, image, boundaries)
     if output is not None:
         output = Path(output)
         save_results(image, mask, boundaries, summary, output)
     return {'boundaries': boundaries, 'mask': mask, 'summary': summary, 'output': output}
 
 
-def make_summary(image_path, image, boundaries, trailing_edge='right'):
+def make_summary(image_path, image, boundaries):
     """Describe extracted points in the original image's pixel coordinates."""
     outlines = []
     total_points = 0
@@ -258,7 +238,7 @@ def make_summary(image_path, image, boundaries, trailing_edge='right'):
         'height': image.shape[0],
         'coordinate_system': 'pixels; origin top-left; x right; y down',
         'total_points': total_points,
-        'trailing_edge_direction': trailing_edge,
+        'trailing_edge_direction': 'right',   # always the rightmost point
         'outlines': outlines,
     }
 
