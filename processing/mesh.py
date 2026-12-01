@@ -86,6 +86,14 @@ def mesh(points, out, radius=20.0, size_far=2.0, thickness=None, view=False):
         gmsh.fltk.run()
     gmsh.finalize()
 
+    # keep only the nodes the tetrahedra use, numbered 0..n-1. gmsh also makes nodes of the far-field arcs' centre
+    # point (and its extruded copy at z = thickness), which belong to no element; sower hangs or crashes on such nodes
+    used = np.unique(T)
+    new_id = np.full(len(X), -1)
+    new_id[used] = np.arange(len(used))
+    X = X[used]
+    T, zpl, wall, ff, plane = new_id[T], new_id[zpl], new_id[wall], new_id[ff], new_id[plane]
+
     # AERO-F requires a positive volume, meaning nodes 1, 2, & 3 are ordered CCW when seen from node 4
     # so swap two nodes where the signed volume (triple product) is negative (using index notation)
     a, b, c, d = (X[T[:, i]] for i in range(4))

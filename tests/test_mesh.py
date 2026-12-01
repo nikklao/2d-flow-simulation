@@ -107,6 +107,14 @@ def test_top_file_element_ids_are_unique_and_node_ids_are_valid(generated_mesh):
             assert 1 <= node_id <= node_count
 
 
+def test_top_file_has_no_unused_nodes(generated_mesh):
+    # sower (AERO-F preprocessing) hangs or crashes on nodes that no element uses.
+    output, _, _, _, _ = generated_mesh
+    file_nodes, sections = parse_top_sections(output)
+    used = {int(node_id) for elements in sections.values() for element in elements for node_id in element[2:]}
+    assert used == set(range(1, len(file_nodes) + 1))
+
+
 def test_mesh_radius_controls_far_field_extent(generated_mesh):
     _, nodes, _, _, _ = generated_mesh
 
