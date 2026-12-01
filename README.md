@@ -150,11 +150,80 @@ Notes:
 - To compile the image yourself instead: `scripts/setup.sh --build` (10 to 40 minutes;
   give Docker at least 8 GB of memory).
 
+### Running AERO-F on a mesh
+
+Add `--aerof` to a command-line run: the outline is meshed, AERO-F runs on the mesh in the
+container (Docker must be running; the image is downloaded the first time), and the
+results are merged into an Exodus file for ParaView:
+
+```bash
+python app/main.py examples/cow1.jpg --count 120 --aerof                          # pitching
+python app/main.py examples/cow1.jpg --count 120 --aerof --simulation steady
+```
+
+There are three simulations, each with its own deck in `aerof/` (Euler, Mach 0.4, 5°
+incidence, from the FRG short course):
+
+- `steady`: the steady state (the course's Case1), up to 1000 iterations or until the
+  relative residual has dropped by 1e-8. Its residual history is `results.steady/Residual.out`.
+- `unsteady`: time-accurate flow past the fixed body for 0.2 s, starting from uniform flow.
+- `pitching`: the body pitches ±10° at 5 Hz about its quarter chord for 0.2 s (Case3),
+  starting from the steady solution. Asking for `pitching` therefore runs `steady` first.
+
+To run AERO-F again on an existing mesh, without extracting points and meshing again:
+
+```bash
+python -m processing.aerof data/cow1/cow1.top                          # pitching (steady first)
+python -m processing.aerof data/cow1/cow1.top --simulation unsteady
+python -m processing.aerof data/cow1/cow1.top --case cow1.dt2ms        # another case, same mesh
+```
+
+Each mesh gets an AERO-F project next to it, laid out like a hand-run AERO-F project:
+
+- `data/cow1/aerof/prepro.sh`, `sources/mesh.top`, `data/`: the mesh, split into one subdomain
+  per MPI rank (`partnmesh`, `sower`). Every run does this again first; it takes about a second.
+- `data/cow1/aerof/simulations/<case>/`: one folder per case (by default named after the
+  mesh), with one set of files per simulation (`steady`, `unsteady`, `pitching`):
+  `FluidFile.<simulation>` (the deck), `run.<simulation>.sh` (the solver; output in
+  `log.<simulation>.out`, `results.<simulation>/` and `references.<simulation>/`),
+  `postpro.<simulation>.sh` (`sower` merge and `xp2exo`, giving
+  `postpro.<simulation>/<case>.<simulation>.exo` and a text file per field) and
+  `clean.<simulation>.sh`. The scripts also work by hand in the container (`scripts/aerof.sh`),
+  e.g. `NPF=8 bash ../../prepro.sh` and then `NPF=8 bash run.steady.sh` for 8 MPI ranks.
+
+A run's restart and result files are stored in the node order of the split it ran on, so they
+only fit that split. The scripts check it: `run.pitching.sh` stops if the steady solution is
+missing or comes from another split, and `postpro.<simulation>.sh` stops if the mesh has been
+split differently since the run. Splitting it again with that run's `NPF` gives the same split.
+
+The decks have the moment point, and the pitching deck its pitch axis, at the body's quarter
+chord, measured on the mesh. A case's decks are only written when the case is new, so edit
+them to tune the case and run the same command again; each run first removes that
+simulation's previous outputs. `--np` sets the number of MPI ranks, and with it the number of
+subdomains: any number up to the CPUs Docker can use (by default all of them, up to 16). Results
+differ slightly between rank counts (on the cow mesh, by up to 0.003% in the steady forces and
+0.03% of the peak lift in the pitching run), so compare cases run with the same `--np`.
+Forces are in `results.<simulation>/LiftandDrag.out`:
+columns iteration, time (a pseudo-time for `steady`), subcycles, Newton steps, then Lx, Ly,
+Lz, the force on the body in the free-stream axes (Lx: drag, along the free stream; Ly: lift,
+across it in the x-y plane; Lz: about 0). They are in newtons for the mesh's thickness in z
+(the average point spacing), not per unit span.
+
+The container can only use folders that Docker Desktop shares with it. By default those
+include your user folder on Windows and macOS, but only your home folder on Linux; keep the
+repository there, or add its folder in Docker Desktop (Settings > Resources > File sharing).
+
+From Python: `run_aerof(mesh_path, project, 'pitching')` in `processing/aerof.py` runs
+everything and returns the paths of each simulation's Exodus file and force history. On a computer with the
+FRG's own AERO-F build (`~/frg/aero_env.sh`), `--native` uses it instead of Docker.
+
 ## Folder layout
 
 - `app/`: launcher and command-line options.
 - `gui/`: window controls and preview drawing.
-- `processing/`: image loading, sampling, meshing, and exports.
+- `processing/`: image loading, sampling, meshing, exports, and running AERO-F (`aerof.py`).
+- `aerof/`: the AERO-F case templates: the decks (`FluidFile.steady`, `.unsteady`,
+  `.pitching`) and the prepro/run/postpro/clean scripts.
 - `examples/`: sample silhouettes, and their point results in `examples/results/`.
 - `data/`: results saved by the app, one folder per image.
 - `tests/`: pytest tests.

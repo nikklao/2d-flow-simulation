@@ -1,0 +1,115 @@
+// -----------------------------------------------------------------------------
+// SIMULATION NAME:   ${CASE}.steady
+// FLUID GEOMETRY:    ../../sources/mesh.top (copy of ${MESH})
+// TEMPLATE:          FRG short course "Case1 SteadyInviscidPG": Euler, Mach 0.4, 5 deg incidence, steady state.
+//                    Written by processing/aerof.py from aerof/FluidFile.steady. Changed from the tutorial:
+//                    Mode = Dimensional with the inlet density and pressure of the other two decks (so all three
+//                    write the same units, and FluidFile.pitching starts from this solution), the moment point at
+//                    the body's quarter chord (measured on the mesh), the Velocity output, and the file paths.
+// -----------------------------------------------------------------------------
+
+under Problem {
+  Type = Steady;
+  Mode = Dimensional;
+}
+
+under Input {
+  Prefix = "./";
+  GeometryPrefix = "../../data/fluidmodel";
+}
+
+under Output {
+  under Postpro {
+    Frequency = 0;     // fields only for the last iteration
+    Prefix = "./results.steady/";
+    Residual = "Residual.out";
+    LiftandDrag = "LiftandDrag.out";
+    Length = 1.0;
+    Surface = 1.0;
+    XM = ${PITCH_X};   // moments about the quarter chord
+    YM = ${PITCH_Y};
+    ZM = 0.0;
+    Pressure = "Pressure";
+    Mach = "Mach";
+    Velocity = "Velocity";
+  }
+  under Restart {
+    Frequency = 0;     // the final solution, which FluidFile.pitching starts from
+    Prefix = "./references.steady/";
+    Solution = "Solution";
+    RestartData = "Restart";
+  }
+}
+
+under BoundaryConditions {
+  under Inlet {
+    Type = External;
+    Mach = 0.4;
+    Alpha = 0.0;
+    Beta = 5.0;      // incidence in the x-y plane of the mesh
+    Density = 1.3;
+    Pressure = 100000.0;
+  }
+}
+
+under ReferenceState {
+  Length = 1.0;
+}
+
+under Equations {
+  Type = Euler;
+  under FluidModel[0] {
+    Fluid = PerfectGas;
+    under GasModel {
+      SpecificHeatRatio = 1.4;
+    }
+  }
+}
+
+under Space {
+  under NavierStokes {
+    Flux = Roe;
+    Reconstruction = Linear;
+    AdvectiveOperator = FiniteVolume;
+    Limiter = VanAlbada;
+    Gradient = LeastSquares;
+    Dissipation = SecondOrder;
+    Beta = 0.3333333333333333;
+    Gamma = 1.0;
+  }
+  under Boundaries {
+    Type = StegerWarming;
+  }
+}
+
+under Time {
+  MaxIts = 1000;     // stops here if the residual has not dropped by Eps
+  Eps = 1.0E-8;      // relative residual (results.steady/Residual.out) that counts as converged
+  under CflLaw {
+    Strategy = Hybrid;
+    Cfl0 = 5.0;
+    Cfl1 = 0.0;
+    CflMax = 1000.0;
+  }
+  Type = Implicit;
+  under Implicit {
+    MatrixVectorProduct = Approximate;
+    under Newton {
+      MaxIts = 1;
+      Eps = 0.01;
+      FailSafe = Off;
+      under LinearSolver {
+        under NavierStokes {
+          Type = Gmres;
+          MaxIts = 50;
+          KrylovVectors = 50;
+          Eps = 0.01;
+          under Preconditioner {
+            Type = Ras;
+            Fill = 0;
+          }
+        }
+      }
+    }
+  }
+}
