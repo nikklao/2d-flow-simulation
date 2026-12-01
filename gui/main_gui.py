@@ -3,9 +3,9 @@ from pathlib import Path
 import sys
 
 import cv2
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QProcess, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QFileDialog, QHBoxLayout, QLabel,
+    QApplication, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLabel,
     QFrame, QMainWindow, QMessageBox, QPushButton, QSlider, QTabWidget,
     QVBoxLayout, QWidget,
 )
@@ -14,7 +14,14 @@ from .edge_points_preview import PreviewWidget
 from .mesh_preview import MeshWidget
 from .aero_results import AeroResultsWidget
 from .aerof_worker import AerofWorker
+from processing.aerof import choose_ranks
 from processing.edge_points import DATA_DIR, extract_points, load_image, make_summary, save_results as export_results
+
+# The simulations the Run button offers (processing/aerof.py), from the fastest to the slowest. On the cow mesh (6,058
+# nodes) with 16 MPI ranks they took 5, 8 and 11 s natively (pitching runs the steady simulation first).
+SIMULATION_CHOICES = (('steady', 'steady (fastest)'), ('unsteady', 'unsteady'), ('pitching', 'pitching (slowest)'))
+CPUS_TOOLTIP = ('MPI ranks (NP) for AERO-F; the mesh is split into as many subdomains. At most the CPUs Docker can use '
+                '(Docker Desktop: Settings > Resources); more than the physical cores runs slower.')
 
 
 class EdgePointsApp(QMainWindow):
@@ -167,6 +174,20 @@ class EdgePointsApp(QMainWindow):
         toolbar.addWidget(self.save_button)
         toolbar.addWidget(self.mesh_button)
         toolbar.addWidget(self.run_button)
+        self.simulation_box = QComboBox()
+        for simulation, label in SIMULATION_CHOICES:
+            self.simulation_box.addItem(label, simulation)
+        self.simulation_box.setCurrentIndex(self.simulation_box.findData('pitching'))   # as on the command line
+        self.simulation_box.setToolTip(
+            'AERO-F simulation to run: steady: the steady state; unsteady: 0.2 s of flow past the fixed body, '
+            'from uniform flow; pitching: the steady state, then 0.2 s of pitching by ±10° at 5 Hz')
+        toolbar.addWidget(self.simulation_box)
+        cpus_label = QLabel('CPUs')
+        cpus_label.setObjectName('mutedLabel')
+        toolbar.addWidget(cpus_label)
+        self.cpus_box = QComboBox()
+        self.cpus_box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        toolbar.addWidget(self.cpus_box)
         divider = QFrame()
         divider.setObjectName('divider')
         divider.setFrameShape(QFrame.Shape.VLine)
@@ -177,6 +198,7 @@ class EdgePointsApp(QMainWindow):
         toolbar.addWidget(self.flip)
         toolbar.addStretch()
         layout.addWidget(toolbar_panel)
+        self.toolbar_panel = toolbar_panel
 
         image_panel = QFrame()
         image_panel.setObjectName('panel')
@@ -229,6 +251,16 @@ class EdgePointsApp(QMainWindow):
         self.status.setObjectName('statusBar')
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
+        # Ask Docker how many CPUs it can use, in the background (again whenever the window comes to the front, in
+        # case Docker Desktop was started or its settings changed meanwhile).
+        self.docker_cpus = None
+        self.cpus_query = QProcess(self)
+        self.cpus_query.finished.connect(self.docker_cpus_answered)
+        self.cpus_query.errorOccurred.connect(self.docker_cpus_failed)
+        self.set_docker_cpus(None, 'Asking Docker how many CPUs it can use…')
+        self.query_docker_cpus()
+        # Wide enough for the whole toolbar (+ the window's side margins); the CPU menu's "auto" is about as wide as "48".
+        self.setMinimumWidth(max(820, toolbar_panel.sizeHint().width() + 48))
 
 
     def connect_updates(self):
@@ -398,7 +430,10 @@ class EdgePointsApp(QMainWindow):
             self.mesh_results()
             if self.mesh_path is None:
                 return
-        self.worker = AerofWorker(self.mesh_path, self.mesh_path.parent / 'aerof', parent=self)
+        self.worker = AerofWorker(self.mesh_path, self.mesh_path.parent / 'aerof',
+                                  simulation=self.simulation_box.currentData(),
+                                  ranks=self.cpus_box.currentData(),   # None: AERO-F's default for Docker's CPUs
+                                  parent=self)
         self.worker.message.connect(self.show_progress)
         self.worker.succeeded.connect(self.simulation_succeeded)
         self.worker.failed.connect(self.simulation_failed)
@@ -415,7 +450,7 @@ class EdgePointsApp(QMainWindow):
 
     def set_running(self, running):
         """While AERO-F runs, keep the points and the mesh as they are, and turn the run button into Stop."""
-        for widget in (self.open_button, self.slider, self.flip):
+        for widget in (self.open_button, self.slider, self.flip, self.simulation_box, self.cpus_box):
             widget.setEnabled(not running)
         for button in (self.save_button, self.mesh_button):
             button.setEnabled(not running and bool(self.boundaries))
@@ -443,6 +478,50 @@ class EdgePointsApp(QMainWindow):
         self.worker = None
         self.set_running(False)
 
+    def query_docker_cpus(self):
+        """Ask Docker, in the background, how many CPUs its containers can use (see docker_cpus_answered)."""
+        if self.cpus_query.state() == QProcess.ProcessState.NotRunning:
+            self.cpus_query.start('docker', ['info', '--format', '{{.NCPU}}'])
+
+    def docker_cpus_answered(self, exit_code, exit_status=None):
+        output = bytes(self.cpus_query.readAllStandardOutput()).decode(errors='replace').strip()
+        if exit_code == 0 and output.isdigit() and int(output) > 0:
+            self.set_docker_cpus(int(output))
+        else:
+            self.set_docker_cpus(None, 'Docker is not running: start Docker Desktop to choose.')
+
+    def docker_cpus_failed(self, error):
+        if error == QProcess.ProcessError.FailedToStart:   # no docker command
+            self.set_docker_cpus(None, 'Docker is not installed.')
+
+    def set_docker_cpus(self, cpus, reason=''):
+        """Offer 1 to cpus MPI ranks, keeping the current choice if it still fits.
+
+        cpus None (unknown, because of reason) offers only "auto": the run then uses all the CPUs Docker can use, up
+        to 16.
+        """
+        if cpus is not None and cpus == self.docker_cpus and self.cpus_box.count() == cpus:
+            return
+        chosen = self.cpus_box.currentData()
+        self.docker_cpus = cpus
+        self.cpus_box.clear()
+        if cpus is None:
+            self.cpus_box.addItem('auto', None)
+            self.cpus_box.setToolTip(f'{reason}\n"auto" uses all the CPUs Docker can use, up to 16.\n{CPUS_TOOLTIP}')
+        else:
+            self.cpus_box.setToolTip(f'Docker can use {cpus} CPUs.\n{CPUS_TOOLTIP}')
+            for ranks in range(1, cpus + 1):
+                self.cpus_box.addItem(str(ranks), ranks)
+            if not (isinstance(chosen, int) and 1 <= chosen <= cpus):
+                chosen = choose_ranks(cpus)   # all of them, up to 16
+            self.cpus_box.setCurrentIndex(chosen - 1)
+        self.cpus_box.setEnabled(self.worker is None)
+
+    def changeEvent(self, event):
+        if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow() and self.worker is None:
+            self.query_docker_cpus()
+        super().changeEvent(event)
+
     def closeEvent(self, event):
         if self.worker is not None:
             answer = QMessageBox.question(
@@ -454,6 +533,9 @@ class EdgePointsApp(QMainWindow):
             self.worker.stop()
             self.worker.wait()
         self.update_timer.stop()
+        if self.cpus_query.state() != QProcess.ProcessState.NotRunning:
+            self.cpus_query.kill()
+            self.cpus_query.waitForFinished(1000)
         super().closeEvent(event)
 
 

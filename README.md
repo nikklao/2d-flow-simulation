@@ -52,11 +52,14 @@ python app/main.py
    folder. A mesh preview appears in the **Mesh** tab. The **Points** tab returns to the
    outline preview.
 5. Click **Run simulation** to run AERO-F on the mesh in Docker (it meshes first if
-   needed; Docker Desktop must be running). It runs the `pitching` simulation (see
-   [Running AERO-F on a mesh](#running-aero-f-on-a-mesh)) in the background, shows its
-   progress in the status bar, and writes the project to `aerof/` next to the mesh. While
-   it runs, the button reads **Stop**. The solver's own output goes to the terminal the
-   app was started from, and to `log.<simulation>.out` in the case folder.
+   needed; Docker Desktop must be running). The menu next to it chooses the simulation:
+   `steady` (fastest), `unsteady` or `pitching` (slowest; see
+   [Running AERO-F on a mesh](#running-aero-f-on-a-mesh)). **CPUs** sets the number of MPI
+   ranks, up to the number of CPUs Docker can use (by default all of them, up to 16); it
+   reads `auto` until Docker answers. The run goes on in the background, shows its progress
+   in the status bar, and writes the project to `aerof/` next to the mesh. While it runs,
+   the button reads **Stop**. The solver's own output goes to the terminal the app was
+   started from, and to `log.<simulation>.out` in the case folder.
 6. To use a different folder, click **Save to…** and choose one; confirm replacement if
    it already contains result files. The current points are saved there right away, and
    later saves and meshes go to that folder for the rest of the session.

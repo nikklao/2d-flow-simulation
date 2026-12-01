@@ -3,6 +3,7 @@ import csv
 import json
 import os
 from pathlib import Path
+import shutil
 import tempfile
 import threading
 import pytest
@@ -18,6 +19,7 @@ from PySide6.QtWidgets import QApplication
 from gui.main_gui import EdgePointsApp
 from processing.aerof import AerofCancelled, AerofError
 from processing.edge_points import DATA_DIR
+from tests.test_aerof import docker_ready
 
 
 def rgb_pixels(image):
@@ -268,6 +270,67 @@ class TestRunButton:
         self.wait_for_run()
         assert self.window.status.text() == 'AERO-F stopped.'
         assert self.window.run_button.text() == 'Run simulation'
+
+    def without_docker_query(self):
+        """Stop the window's background question to Docker, so the test sets the CPU count itself."""
+        self.window.cpus_query.kill()
+        self.window.cpus_query.waitForFinished(1000)
+        self.window.query_docker_cpus = lambda: None
+
+    def test_cpu_choices_go_up_to_dockers_cpus(self):
+        self.without_docker_query()
+        box = self.window.cpus_box
+        self.window.set_docker_cpus(None, 'Docker is not running.')
+        assert [box.itemText(i) for i in range(box.count())] == ['auto'] and box.currentData() is None
+        self.window.set_docker_cpus(48)
+        assert box.count() == 48 and box.itemData(47) == 48
+        assert box.currentData() == 16                          # default: all of them, up to 16
+        box.setCurrentIndex(5)                                  # 6 CPUs
+        self.window.set_docker_cpus(8)                          # e.g. Docker Desktop's setting was lowered
+        assert box.count() == 8 and box.currentData() == 6      # the choice is kept while it fits
+        self.window.set_docker_cpus(4)
+        assert box.currentData() == 4
+
+    def test_run_uses_the_chosen_simulation_and_cpus(self):
+        box = self.window.simulation_box
+        assert [box.itemText(i) for i in range(box.count())] == ['steady (fastest)', 'unsteady', 'pitching (slowest)']
+        assert box.currentData() == 'pitching'
+        self.without_docker_query()
+        self.window.set_docker_cpus(8)
+        self.window.cpus_box.setCurrentIndex(2)                 # 3 CPUs
+        box.setCurrentIndex(0)                                  # steady
+        self.start_run(lambda runner: {'simulation': 'steady', 'ranks': 3, 'exodus': Path('case.exo')})
+        assert not box.isEnabled() and not self.window.cpus_box.isEnabled()
+        self.wait_for_run()
+        assert self.calls[0]['simulation'] == 'steady' and self.calls[0]['ranks'] == 3
+        assert box.isEnabled() and self.window.cpus_box.isEnabled()
+
+    @pytest.mark.skipif(not docker_ready(), reason='no Docker or no AERO-F image')
+    def test_run_button_runs_steady_in_docker(self):
+        # Docker Desktop shares only some folders with containers (on Linux only the home folder), so not pytest's
+        # temporary folder: put this project in data/, where the app writes, and remove it afterwards.
+        DATA_DIR.mkdir(exist_ok=True)
+        folder = Path(tempfile.mkdtemp(prefix='pytest-', dir=DATA_DIR))
+        try:
+            self.window.output = folder
+            self.window.load_path(self.image_path)
+            while self.window.cpus_query.state() != self.window.cpus_query.ProcessState.NotRunning:
+                self.application.processEvents()                # Docker's CPU count: the default choice
+            self.window.simulation_box.setCurrentIndex(0)       # steady (fastest)
+            self.window.run_simulation()
+            assert self.window.worker.wait(600000)
+            for _ in range(20):
+                self.application.processEvents()
+            assert self.window.worker is None, self.window.status.text()
+            result = self.window.simulation
+            assert result is not None, self.window.status.text()
+            assert result['simulation'] == 'steady' and list(result['runs']) == ['steady']
+            assert result['exodus'] == folder / 'aerof' / 'simulations' / 'airfoil' / 'postpro.steady' / 'airfoil.steady.exo'
+            assert result['exodus'].stat().st_size > 0 and result['forces'].is_file()
+            if self.window.docker_cpus is not None:
+                assert result['ranks'] == self.window.cpus_box.currentData()
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
 
     def test_failure_is_shown(self):
         def fail(runner):
