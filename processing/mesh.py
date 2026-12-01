@@ -8,7 +8,7 @@ conventions and assumptions are listed at the bottom of the file
 import gmsh
 import numpy as np
 
-def mesh(points, out, radius=20.0, size_far=2.0, thickness=None, view=False):
+def mesh(points, out, radius=10.0, size_far=1.0, thickness=None, view=False):
     """generate a mesh from the extracted curve as a .top file"""
     ########## 1. normalize the outline ##########
     pts = np.asarray(points, float) * [1, -1] # flip image y (increasing down -> increasing up)
@@ -17,7 +17,7 @@ def mesh(points, out, radius=20.0, size_far=2.0, thickness=None, view=False):
     x, y = pts.T
 
     # shoelace formula, which is negative if the points are ordered CW
-    if 1/2 * np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1)) < 0:
+    if 1/2 * (np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))) < 0:
         pts = pts[::-1] # make counter-clockwise
 
     # use the average distance between points as the length in the z direction (if not specified)
