@@ -1,151 +1,197 @@
-"""GUI for loading pressure samples and viewing pressure-force estimates."""
 from pathlib import Path
 
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
+import matplotlib.tri as mtri
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
-    QFileDialog, QHBoxLayout, QLabel, QPushButton, QTableWidget,
-    QTableWidgetItem, QVBoxLayout, QWidget,
+    QFileDialog, QHBoxLayout, QLabel, QPushButton, QSlider, QVBoxLayout, QWidget,
 )
 
-from processing.aero_post import estimate_stall_angle, load_pressure_csv
+from processing.aero_visualization import (
+    associated_force_history, load_exodus_fields, load_force_history,
+)
 
 
 class AeroResultsWidget(QWidget):
-    """Load pressure results, show integrated forces, and plot the data."""
+    """Browse unsteady AERO-F fields and plot the solver's force history."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.results = []
+        self.fields = None
+        self.forces = None
+        self.triangulation = None
+        self.frame = 0
+
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 12, 14, 12)
-        layout.setSpacing(10)
+        layout.setSpacing(8)
+
         controls = QHBoxLayout()
-        self.load_button = QPushButton('Load pressure CSV…')
+        self.load_button = QPushButton('Load AERO-F .exo…')
         self.load_button.setProperty('primary', True)
-        self.load_button.clicked.connect(self.open_csv)
+        self.load_button.clicked.connect(self.open_exodus)
         controls.addWidget(self.load_button)
-        self.filename = QLabel('No solver results loaded.')
+        self.force_button = QPushButton('Load lift/drag…')
+        self.force_button.clicked.connect(self.open_forces)
+        controls.addWidget(self.force_button)
+        self.play_button = QPushButton('Play')
+        self.play_button.clicked.connect(self.toggle_playback)
+        self.play_button.setEnabled(False)
+        controls.addWidget(self.play_button)
+        self.filename = QLabel('No AERO-F results loaded.')
         controls.addWidget(self.filename, 1)
         layout.addLayout(controls)
 
-        instructions = QLabel(
-            'CSV: x, y, pressure; optionally angle_of_attack_deg (or alpha). '
-            'List contour points in order for each angle. Coordinates: metres '
-            '(x right, y up); pressure: gauge Pa. Forces are per unit span; '
-            'pressure-only estimates exclude skin friction.')
-        instructions.setWordWrap(True)
-        instructions.setObjectName('mutedLabel')
-        layout.addWidget(instructions)
-
-        metrics = QHBoxLayout()
-        metrics.setSpacing(10)
-        self.lift_label = QLabel('PRESSURE LIFT\n—')
-        self.drag_label = QLabel('PRESSURE DRAG\n—')
-        self.stall_label = QLabel('STALL ESTIMATE\n—')
-        for label in (self.lift_label, self.drag_label, self.stall_label):
-            label.setWordWrap(True)
-            label.setObjectName('metricCard')
-            metrics.addWidget(label, 1)
-        layout.addLayout(metrics)
-
-        self.data_table = QTableWidget(0, 3)
-        self.data_table.setHorizontalHeaderLabels(
-            ['Angle of attack (°)', 'Pressure lift (N/m)', 'Pressure drag (N/m)'])
-        self.data_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.data_table.setAlternatingRowColors(True)
-        self.data_table.verticalHeader().setVisible(False)
-        self.data_table.setMinimumHeight(110)
-        self.data_table.horizontalHeader().setStretchLastSection(True)
-        layout.addWidget(self.data_table)
+        navigation = QHBoxLayout()
+        navigation.addWidget(QLabel('Frame'))
+        self.frame_slider = QSlider()
+        self.frame_slider.setOrientation(Qt.Orientation.Horizontal)
+        self.frame_slider.setRange(0, 0)
+        self.frame_slider.setEnabled(False)
+        self.frame_slider.valueChanged.connect(self.show_frame)
+        navigation.addWidget(self.frame_slider, 1)
+        self.frame_label = QLabel('—')
+        self.frame_label.setMinimumWidth(120)
+        navigation.addWidget(self.frame_label)
+        layout.addLayout(navigation)
 
         self.figure = Figure(facecolor='#ffffff')
         self.canvas = FigureCanvasQTAgg(self.figure)
-        self.force_axes, self.pressure_axes = self.figure.subplots(1, 2)
-        for axes in (self.force_axes, self.pressure_axes):
-            axes.set_facecolor('#ffffff')
-            axes.tick_params(colors='#65758b', labelsize=8)
-            axes.xaxis.label.set_color('#52647a')
-            axes.yaxis.label.set_color('#52647a')
-            axes.title.set_color('#26364a')
-            axes.title.set_fontweight('semibold')
         layout.addWidget(self.canvas, 1)
-        self.status = QLabel('Load a pressure-sample CSV to calculate pressure forces.')
+        self.status = QLabel(
+            'Load an AERO-F .exo file to browse pressure, velocity, and Mach fields.')
         self.status.setWordWrap(True)
         self.status.setObjectName('mutedLabel')
         layout.addWidget(self.status)
 
-    def open_csv(self):
+        self.play_timer = QTimer(self)
+        self.play_timer.setInterval(250)
+        self.play_timer.timeout.connect(self.advance_frame)
+        self._draw_empty()
+
+    def open_exodus(self):
         path, _ = QFileDialog.getOpenFileName(
-            self, 'Open pressure results', '', 'CSV files (*.csv);;All files (*)')
+            self, 'Open AERO-F field results', '', 'Exodus files (*.exo);;All files (*)')
         if path:
-            self.load_csv(path)
+            self.load_exodus(path)
 
-    def load_csv(self, path):
+    def open_forces(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, 'Open AERO-F lift/drag history', '', 'Text files (*.out *.txt);;All files (*)')
+        if path:
+            self.load_forces(path)
+
+    def load_run(self, result):
+        """Display a completed GUI run and automatically load its force history."""
+        self.load_exodus(result['exodus'], result.get('forces'))
+
+    def load_exodus(self, path, force_path=None):
         try:
-            results = load_pressure_csv(path)
+            fields = load_exodus_fields(path)
         except (OSError, ValueError) as error:
-            self.status.setText(f'Could not load pressure results: {error}')
+            self.status.setText(str(error))
             return
-        self.results = results
+        self.fields = fields
+        self.triangulation = mtri.Triangulation(
+            fields['coordinates'][:, 0], fields['coordinates'][:, 1], fields['triangles'])
+        self.frame = 0
+        self.play_timer.stop()
+        self.play_button.setText('Play')
+        self.frame_slider.blockSignals(True)
+        self.frame_slider.setRange(0, len(fields['times']) - 1)
+        self.frame_slider.setValue(0)
+        self.frame_slider.blockSignals(False)
+        self.frame_slider.setEnabled(len(fields['times']) > 1)
+        self.play_button.setEnabled(len(fields['times']) > 1)
         self.filename.setText(Path(path).name)
-        self.update_results()
+        self.forces = None
+        selected_force_path = force_path or associated_force_history(path)
+        force_status = 'Load a LiftandDrag.out file to show forces.' if selected_force_path is None else ''
+        if selected_force_path is not None:
+            force_error = self.load_forces(selected_force_path, report_errors=False)
+            if force_error:
+                force_status = f'Field frames loaded; could not load force history: {force_error}'
+        self.show_frame(0)
+        self.status.setText(
+            f'Loaded {len(fields["times"])} field frame(s). '
+            f'{force_status or "Lift and drag are shown against time."}')
 
-    def update_results(self):
-        results = self.results
-        if not results:
+    def load_forces(self, path, report_errors=True):
+        try:
+            forces = load_force_history(path)
+        except (OSError, ValueError) as error:
+            if report_errors:
+                self.status.setText(f'Could not load lift/drag history: {error}')
+            return str(error)
+        self.forces = forces
+        self._draw_frame()
+        self.status.setText(f'Loaded force history: {Path(path).name}')
+        return None
+
+    def show_frame(self, frame):
+        if self.fields is None:
             return
-        latest = results[-1]
-        self.data_table.setRowCount(len(results))
-        for row, result in enumerate(results):
-            for column, key in enumerate(('alpha', 'lift', 'drag')):
-                self.data_table.setItem(
-                    row, column, QTableWidgetItem(f'{result[key]:.8g}'))
-        self.lift_label.setText(f'PRESSURE LIFT\n{latest["lift"]:.6g} N/m')
-        self.drag_label.setText(f'PRESSURE DRAG\n{latest["drag"]:.6g} N/m')
-        stall_angle = estimate_stall_angle(results)
-        if stall_angle is None:
-            self.stall_label.setText(
-                'STALL ESTIMATE\nUnavailable: need 3+ angles and a lift drop')
+        self.frame = int(frame)
+        self._draw_frame()
+
+    def advance_frame(self):
+        if self.fields is not None:
+            self.frame_slider.setValue((self.frame + 1) % len(self.fields['times']))
+
+    def toggle_playback(self):
+        if self.play_timer.isActive():
+            self.play_timer.stop()
+            self.play_button.setText('Play')
         else:
-            self.stall_label.setText(
-                f'STALL ESTIMATE\n{stall_angle:g}° · peak lift before drop')
+            self.play_timer.start()
+            self.play_button.setText('Pause')
 
-        self.force_axes.clear()
-        angles = [result['alpha'] for result in results]
-        lifts = [result['lift'] for result in results]
-        drags = [result['drag'] for result in results]
-        self.force_axes.plot(
-            angles, lifts, 'o-', color='#2563eb', linewidth=2,
-            markersize=5, label='Pressure lift')
-        self.force_axes.plot(
-            angles, drags, 's-', color='#e17b39', linewidth=2,
-            markersize=5, label='Pressure drag')
-        self.force_axes.set_xlabel('Angle of attack (degrees)')
-        self.force_axes.set_ylabel('Force per unit span (N/m)')
-        self.force_axes.set_title('Integrated pressure forces')
-        self.force_axes.grid(True, color='#e8edf4', linewidth=0.8)
-        self.force_axes.legend()
+    def _draw_empty(self):
+        self.figure.clear()
+        axes = self.figure.subplots()
+        axes.set_axis_off()
+        axes.text(0.5, 0.5, 'Load an AERO-F .exo result to view field plots.',
+                  ha='center', va='center', color='#52647a', transform=axes.transAxes)
+        self.canvas.draw()
 
-        self.pressure_axes.clear()
-        for result in results:
-            points = result['points']
-            chord = points[:, 0].max() - points[:, 0].min()
-            if chord <= 0:
-                raise ValueError('Contour must have a non-zero x chord for plotting.')
-            x_over_c = (points[:, 0] - points[:, 0].min()) / chord
-            self.pressure_axes.plot(
-                x_over_c, result['pressure'], '.-', linewidth=1.5,
-                label=f'{result["alpha"]:g}°')
-        self.pressure_axes.set_xlabel('x/c')
-        self.pressure_axes.set_ylabel('Gauge pressure (Pa)')
-        self.pressure_axes.set_title('Surface pressure samples')
-        self.pressure_axes.grid(True, color='#e8edf4', linewidth=0.8)
-        if len(results) <= 8:
-            self.pressure_axes.legend(title='AoA')
+    def _draw_frame(self):
+        if self.fields is None:
+            return
+        fields = self.fields
+        time = fields['times'][self.frame]
+        self.figure.clear()
+        pressure_axes, velocity_axes, mach_axes, force_axes = self.figure.subplots(2, 2).flat
+        plots = (
+            (pressure_axes, fields['pressure'][self.frame], 'Pressure', 'Pressure (Pa)', 'coolwarm'),
+            (velocity_axes, fields['velocity'][self.frame], 'Velocity magnitude', 'Velocity (m/s)', 'viridis'),
+            (mach_axes, fields['mach'][self.frame], 'Mach number', 'Mach', 'plasma'),
+        )
+        for axes, values, title, colorbar_label, cmap in plots:
+            contour = axes.tricontourf(self.triangulation, values, levels=24, cmap=cmap)
+            self.figure.colorbar(contour, ax=axes, label=colorbar_label, pad=0.02)
+            axes.set_title(title)
+            axes.set_aspect('equal', adjustable='datalim')
+            axes.set_xlabel('x (m)')
+            axes.set_ylabel('y (m)')
+            axes.tick_params(labelsize=7)
+        force_axes.set_title('Lift and drag vs time')
+        self.force_axes = force_axes
+        force_axes.set_xlabel('Time (s)')
+        force_axes.set_ylabel('Force (N)')
+        force_axes.grid(True, color='#e8edf4', linewidth=0.8)
+        if self.forces is not None:
+            force_axes.plot(self.forces['time'], self.forces['lift'], color='#2563eb',
+                            linewidth=1.8, label='Lift')
+            force_axes.plot(self.forces['time'], self.forces['drag'], color='#e17b39',
+                            linewidth=1.8, label='Drag')
+            marker_time = self.forces['time'][-1] if len(fields['times']) == 1 else time
+            force_axes.axvline(marker_time, color='#334155', linestyle='--',
+                               linewidth=1, label='Field frame')
+            force_axes.legend(fontsize=8)
+        else:
+            force_axes.text(0.5, 0.5, 'Load LiftandDrag.out to plot forces.',
+                            ha='center', va='center', transform=force_axes.transAxes)
+        self.frame_label.setText(f'{self.frame + 1}/{len(fields["times"])} · t={time:g} s')
         self.figure.tight_layout()
         self.canvas.draw()
-        self.status.setText(
-            f'Processed {len(results)} angle(s); displayed forces for '
-            f'{latest["alpha"]:g}°. Stall is estimated from peak lift, not '
-            'directly detected flow separation.')
