@@ -462,6 +462,8 @@ class EdgePointsApp(QMainWindow):
 
     def simulation_succeeded(self, result):
         self.simulation = result
+        self.aero_results.load_run(result)
+        self.tabs.setCurrentWidget(self.aero_results)
         self.status.setText(f"AERO-F {result['simulation']} finished ({result['ranks']} MPI ranks). "
                             f"Exodus file: {result['exodus']}")
         self.simulation_finished.emit(result)
