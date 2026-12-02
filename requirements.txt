@@ -4,3 +4,4 @@ PySide6-Essentials>=6.7,<7
 pytest>=8,<10
 gmsh>=4.12,<5
 matplotlib>=3.8,<4
+scipy>=1.10,<2
