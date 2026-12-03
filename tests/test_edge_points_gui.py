@@ -248,6 +248,7 @@ class TestRunButton:
         assert mesh_path.is_file()                              # meshed before the run
         assert self.window.run_button.text() == 'Stop'
         assert not self.window.mesh_button.isEnabled() and not self.window.slider.isEnabled()
+        assert not self.window.preset_button.isEnabled()
         self.wait_for_run()
         assert self.calls == [{'mesh_path': mesh_path, 'project': self.folder / 'results' / 'aerof',
                                'simulation': 'unsteady', 'ranks': None}]
@@ -266,6 +267,42 @@ class TestRunButton:
         self.wait_for_run()
         assert self.window.status.text() == 'AERO-F stopped.'
         assert self.window.run_button.text() == 'Run simulation'
+        assert self.window.progress_label.text() == 'Stopped'
+        assert self.window.progress_bar.value() < self.window.progress_bar.maximum()
+
+    @pytest.mark.parametrize('simulation, phases', [
+        ('steady', [('Preprocessing mesh', 1), ('Running AERO-F: steady, 2 MPI ranks', 2),
+                    ('Post-processing steady', 3)]),
+        ('pitching', [('Preprocessing mesh', 1), ('Running AERO-F: steady, 2 MPI ranks', 2),
+                      ('Post-processing steady', 3), ('Running AERO-F: pitching, from the steady solution', 4),
+                      ('Post-processing pitching', 5)]),
+    ])
+    def test_progress_tracks_real_stages_and_completes_after_results(self, simulation, phases):
+        release = threading.Event()
+        result = {'simulation': simulation, 'ranks': 2, 'exodus': Path('case.exo')}
+        def wait_for_result(runner):
+            assert release.wait(10)
+            return result
+        self.window.simulation_box.setCurrentIndex(self.window.simulation_box.findData(simulation))
+        self.start_run(wait_for_result)
+        try:
+            total = len(phases) + 1
+            assert self.window.progress_bar.maximum() == total
+            assert self.window.progress_bar.value() == 0
+            for message, completed in phases:
+                self.window.show_progress('== ' + message)
+                self.application.processEvents()
+                assert self.window.progress_bar.value() == completed
+                assert f'Step {completed + 1} of {total}' in self.window.progress_label.text()
+                assert self.window.progress_label.width() >= self.window.progress_label.fontMetrics().horizontalAdvance(
+                    self.window.progress_label.text())
+            self.window.show_progress('== Steady state: relative residual 1.0e-6 after 20 iterations')
+            assert self.window.progress_bar.value() == total - 1
+        finally:
+            release.set()
+            self.wait_for_run()
+        assert self.window.progress_bar.value() == total
+        assert self.window.progress_label.text() == 'Complete · Results ready'
 
     def without_docker_query(self):
         """Stop the window's background question to Docker, so the test sets the CPU count itself."""
@@ -336,3 +373,46 @@ class TestRunButton:
             self.wait_for_run()
         assert 'Docker is not running' in critical.call_args.args[2]
         assert self.window.status.text() == 'AERO-F failed.'
+        assert self.window.progress_label.text() == 'Simulation failed'
+        assert self.window.progress_bar.value() < self.window.progress_bar.maximum()
+
+
+class TestPreset:
+    setup_method = TestGui.setup_method
+    teardown_method = TestGui.teardown_method
+    close_window = TestGui.close_window
+    without_docker_query = TestRunButton.without_docker_query
+
+    def test_preset_applies_all_settings_and_refreshes_loaded_points(self):
+        self.without_docker_query()
+        self.window.set_docker_cpus(8)
+        self.window.load_path(self.image_path)
+        self.window.slider.setValue(37)
+        self.window.update_preview()
+        self.window.mesh_path = self.folder / 'old.top'
+        self.window.cpus_box.setCurrentIndex(self.window.cpus_box.findData(6))
+        self.window.tabs.setCurrentWidget(self.window.preset_tab)
+        self.window.preset_button.click()
+        assert self.window.tabs.tabText(self.window.tabs.indexOf(self.window.preset_tab)) == 'Preset'
+        assert self.window.slider.value() == 100
+        assert self.window.boundaries[0]['points'].shape == (100, 2)
+        assert not self.window.update_timer.isActive()
+        assert self.window.mesh_path is None
+        assert self.window.simulation_box.currentData() == 'steady'
+        assert self.window.cpus_box.currentData() == 2
+        assert self.window.output == self.folder / 'results'
+        assert self.window.worker is None
+        assert self.window.preset_status.text() == 'Preset 1 applied.'
+        self.window.set_docker_cpus(4)
+        assert self.window.cpus_box.currentData() == 2
+
+    @pytest.mark.parametrize('cpus', [None, 1])
+    def test_preset_cannot_silently_use_the_wrong_cpu_count(self, cpus):
+        self.without_docker_query()
+        self.window.set_docker_cpus(cpus)
+        self.window.slider.setValue(37)
+        assert not self.window.preset_button.isEnabled()
+        self.window.apply_preset()
+        assert self.window.slider.value() == 37
+        assert self.window.simulation_box.currentData() == 'unsteady'
+        assert self.window.cpus_box.currentData() != 2

@@ -6,7 +6,7 @@ import cv2
 from PySide6.QtCore import QEvent, QProcess, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLabel,
-    QFrame, QMainWindow, QMessageBox, QPushButton, QSlider, QTabWidget,
+    QFormLayout, QFrame, QMainWindow, QMessageBox, QProgressBar, QPushButton, QSizePolicy, QSlider, QTabWidget,
     QVBoxLayout, QWidget,
 )
 
@@ -50,6 +50,7 @@ class EdgePointsApp(QMainWindow):
         self.mesh_path = None # the .top mesh of the points on screen, once meshed
         self.worker = None # the AERO-F run in progress
         self.simulation = None # run_aerof()'s result for the last finished simulation
+        self.run_stages = []
         self.setWindowTitle('2D Flow Studio')
         self.resize(1120, 800)
         self.setMinimumSize(820, 600)
@@ -89,6 +90,9 @@ class EdgePointsApp(QMainWindow):
                 color: #ffffff; background: #2563eb; border-color: #2563eb; font-weight: 600;
             }
             QPushButton[primary="true"]:hover { background: #1d4ed8; border-color: #1d4ed8; }
+            QPushButton[primary="true"]:disabled {
+                color: #9aa6b5; background: #f1f3f6; border-color: #e3e7ed;
+            }
             QComboBox QAbstractItemView {
                 color: #26364a; background: white; selection-background-color: #eaf1ff;
                 selection-color: #1d4ed8; border: 1px solid #d7e0eb;
@@ -118,6 +122,10 @@ class EdgePointsApp(QMainWindow):
                 color: #52647a; background: #eaf0f7; border: 1px solid #e0e7f0;
                 border-radius: 7px; padding: 8px 11px;
             }
+            QProgressBar {
+                background: #e1e7f0; border: none; border-radius: 4px;
+            }
+            QProgressBar::chunk { background: #2563eb; border-radius: 4px; }
             QTableWidget {
                 color: #34445a; background: #ffffff; alternate-background-color: #f7f9fc;
                 border: 1px solid #e1e7f0; border-radius: 7px; gridline-color: #edf1f6;
@@ -246,7 +254,45 @@ class EdgePointsApp(QMainWindow):
         self.tabs.addTab(self.preview, 'Points')
         self.tabs.addTab(self.mesh_preview, 'Mesh')
         self.tabs.addTab(self.aero_results, 'Aerodynamics')
+        self.preset_tab = QWidget()
+        preset_layout = QVBoxLayout(self.preset_tab)
+        preset_layout.setContentsMargins(20, 20, 20, 20)
+        preset_layout.setSpacing(12)
+        preset_title = QLabel('Preset 1')
+        preset_title.setObjectName('sectionTitle')
+        preset_layout.addWidget(preset_title)
+        preset_settings = QFormLayout()
+        preset_settings.setVerticalSpacing(10)
+        preset_settings.addRow('Points per outline', QLabel('100'))
+        preset_settings.addRow('Simulation', QLabel('Steady'))
+        preset_settings.addRow('CPUs', QLabel('2'))
+        preset_layout.addLayout(preset_settings)
+        self.preset_button = QPushButton('Apply preset 1')
+        self.preset_button.setProperty('primary', True)
+        self.preset_button.clicked.connect(self.apply_preset)
+        preset_layout.addWidget(self.preset_button, 0, Qt.AlignmentFlag.AlignLeft)
+        self.preset_status = QLabel()
+        self.preset_status.setObjectName('mutedLabel')
+        self.preset_status.setWordWrap(True)
+        preset_layout.addWidget(self.preset_status)
+        preset_layout.addStretch()
+        self.tabs.addTab(self.preset_tab, 'Preset')
         layout.addWidget(self.tabs, 1)
+
+        progress_row = QHBoxLayout()
+        progress_row.setSpacing(12)
+        self.progress_label = QLabel('Ready')
+        self.progress_label.setObjectName('mutedLabel')
+        self.progress_label.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Preferred)
+        progress_row.addWidget(self.progress_label)
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setRange(0, 1)
+        self.progress_bar.setValue(0)
+        self.progress_bar.setTextVisible(False)
+        self.progress_bar.setFixedHeight(8)
+        self.progress_bar.setAccessibleName('Task progress')
+        progress_row.addWidget(self.progress_bar, 1)
+        layout.addLayout(progress_row)
         self.status = QLabel('Open an image, then move the slider.')
         self.status.setObjectName('statusBar')
         self.status.setWordWrap(True)
@@ -273,6 +319,53 @@ class EdgePointsApp(QMainWindow):
         self.update_timer.timeout.connect(self.update_preview)
         self.slider.valueChanged.connect(self.schedule_update)
         self.flip.toggled.connect(self.flip_image)
+        self.slider.valueChanged.connect(self.update_preset_state)
+        self.simulation_box.currentIndexChanged.connect(self.update_preset_state)
+        self.cpus_box.currentIndexChanged.connect(self.update_preset_state)
+
+    def apply_preset(self):
+        """Apply all three preset settings without starting a simulation."""
+        if self.worker is not None or self.docker_cpus is None or self.docker_cpus < 2:
+            self.update_preset_state()
+            return
+        points_changed = self.slider.value() != 100
+        self.slider.setValue(100)
+        self.simulation_box.setCurrentIndex(self.simulation_box.findData('steady'))
+        self.cpus_box.setCurrentIndex(self.cpus_box.findData(2))
+        if points_changed and self.image is not None:
+            self.update_preview()
+        self.preset_status.setText('Preset 1 applied.')
+        self.status.setText('Preset 1 applied: 100 points per outline, steady, 2 CPUs.')
+
+    def update_preset_state(self, value=None):
+        available = self.worker is None and self.docker_cpus is not None and self.docker_cpus >= 2
+        self.preset_button.setEnabled(available)
+        if self.worker is not None:
+            message = 'Available after the simulation finishes.'
+        elif self.docker_cpus is None:
+            message = ('Checking Docker…' if self.cpus_query.state() != QProcess.ProcessState.NotRunning
+                       else 'Start Docker Desktop to use this preset.')
+        elif self.docker_cpus < 2:
+            message = 'This preset needs 2 CPUs. Docker has 1 available.'
+        elif (self.slider.value() == 100 and self.simulation_box.currentData() == 'steady'
+              and self.cpus_box.currentData() == 2):
+            message = 'Current settings match Preset 1.'
+        else:
+            message = 'Ready to apply.'
+        self.preset_status.setText(message)
+
+    def set_task_progress(self, label, complete=False, busy=False):
+        """Show an unmeasured task or its result without inventing a percentage."""
+        self.progress_bar.setRange(0, 0 if busy else 1)
+        self.progress_bar.setValue(int(complete))
+        self.progress_label.setText(label)
+
+    def show_run_stage(self, stage, label=None):
+        """The bar counts finished stages, not elapsed time or solver convergence."""
+        self.progress_bar.setRange(0, len(self.run_stages))
+        self.progress_bar.setValue(stage)
+        self.progress_label.setText(
+            f'Step {stage + 1} of {len(self.run_stages)} · {label or self.run_stages[stage][1]}')
 
     def open_image(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -311,6 +404,7 @@ class EdgePointsApp(QMainWindow):
         self.mesh_button.setEnabled(False)
         self.run_button.setEnabled(False)
         self.status.setText('Updating preview…')
+        self.set_task_progress('Updating points…', busy=True)
         self.update_timer.start()
 
     def update_preview(self):
@@ -331,6 +425,7 @@ class EdgePointsApp(QMainWindow):
             self.mesh_button.setEnabled(False)
             self.run_button.setEnabled(False)
             self.status.setText(str(error))
+            self.set_task_progress('No valid outline')
             self.preview.set_result(self.image, [])
             return
         self.count_label.setText(str(self.slider.value()))
@@ -345,6 +440,7 @@ class EdgePointsApp(QMainWindow):
         self.status.setText(f'{self.slider.value()} points per outline · '
                             f'{len(self.boundaries)} outline(s) · {total} points total')
         self.preview.set_result(self.image, self.boundaries)
+        self.set_task_progress('Ready to mesh')
 
     def output_folder(self):
         """Folder for the results: the one chosen with "Save to…", or data/image_name/ by default."""
@@ -406,6 +502,7 @@ class EdgePointsApp(QMainWindow):
                 return
         from processing.mesh import mesh
         self.status.setText('Meshing…')
+        self.set_task_progress('Creating mesh…', busy=True)
         QApplication.processEvents()
         mesh_path = self.saved_to / f'{self.image_path.stem}.top'
         try:
@@ -413,12 +510,14 @@ class EdgePointsApp(QMainWindow):
         except Exception as error:
             QMessageBox.critical(self, 'Could not mesh', str(error))
             self.status.setText('Meshing failed.')
+            self.set_task_progress('Meshing failed')
             return
         self.mesh_path = mesh_path
         self.mesh_preview.setMesh(nodes, triangles, body)
         self.tabs.setCurrentWidget(self.mesh_preview)
         self.status.setText(f"Mesh with {len(nodes)} nodes and {len(tets)} tetrahedra "
                             f"saved to {mesh_path}")
+        self.set_task_progress('Mesh ready', complete=True)
 
     def run_simulation(self):
         """Run AERO-F on the current mesh (meshing first if needed) in the background; while it runs, the button
@@ -438,13 +537,23 @@ class EdgePointsApp(QMainWindow):
         self.worker.succeeded.connect(self.simulation_succeeded)
         self.worker.failed.connect(self.simulation_failed)
         self.worker.finished.connect(self.simulation_ended)
+        simulations = ('steady', 'pitching') if self.worker.simulation == 'pitching' else (self.worker.simulation,)
+        self.run_stages = [('Downloading the AERO-F image', 'Checking Docker'),
+                           ('Preprocessing ', 'Preparing simulation')]
+        for simulation in simulations:
+            self.run_stages.extend([
+                (f'Running AERO-F: {simulation}', f'Running {simulation} simulation'),
+                (f'Post-processing {simulation}', f'Saving {simulation} results'),
+            ])
         self.set_running(True)
         self.status.setText('Starting AERO-F (checking Docker)…')
+        self.show_run_stage(0)
         self.worker.start()
 
     def stop_simulation(self):
         if self.worker is not None:
             self.status.setText('Stopping AERO-F…')
+            self.progress_label.setText('Stopping simulation…')
             self.run_button.setEnabled(False)
             self.worker.stop()
 
@@ -456,9 +565,17 @@ class EdgePointsApp(QMainWindow):
             button.setEnabled(not running and bool(self.boundaries))
         self.run_button.setText('Stop' if running else 'Run simulation')
         self.run_button.setEnabled(running or bool(self.boundaries))
+        self.update_preset_state()
 
     def show_progress(self, text):
-        self.status.setText(text.removeprefix('== '))
+        if self.worker is None or self.worker.stop_requested:
+            return
+        message = text.removeprefix('== ')
+        self.status.setText(message)
+        for stage, (prefix, label) in enumerate(self.run_stages):
+            if message.startswith(prefix):
+                self.show_run_stage(stage, 'Downloading solver image' if stage == 0 else label)
+                break
 
     def simulation_succeeded(self, result):
         self.simulation = result
@@ -466,13 +583,17 @@ class EdgePointsApp(QMainWindow):
         self.tabs.setCurrentWidget(self.aero_results)
         self.status.setText(f"AERO-F {result['simulation']} finished ({result['ranks']} MPI ranks). "
                             f"Exodus file: {result['exodus']}")
+        self.progress_bar.setValue(self.progress_bar.maximum())
+        self.progress_label.setText('Complete · Results ready')
         self.simulation_finished.emit(result)
 
     def simulation_failed(self, message):
         if not message:
             self.status.setText('AERO-F stopped.')
+            self.progress_label.setText('Stopped')
             return
         self.status.setText('AERO-F failed.')
+        self.progress_label.setText('Simulation failed')
         QMessageBox.critical(self, 'AERO-F failed', message)
 
     def simulation_ended(self):
@@ -484,6 +605,7 @@ class EdgePointsApp(QMainWindow):
         """Ask Docker, in the background, how many CPUs its containers can use (see docker_cpus_answered)."""
         if self.cpus_query.state() == QProcess.ProcessState.NotRunning:
             self.cpus_query.start('docker', ['info', '--format', '{{.NCPU}}'])
+            self.update_preset_state()
 
     def docker_cpus_answered(self, exit_code, exit_status=None):
         output = bytes(self.cpus_query.readAllStandardOutput()).decode(errors='replace').strip()
@@ -518,6 +640,7 @@ class EdgePointsApp(QMainWindow):
                 chosen = choose_ranks(cpus)   # all of them, up to 16
             self.cpus_box.setCurrentIndex(chosen - 1)
         self.cpus_box.setEnabled(self.worker is None)
+        self.update_preset_state()
 
     def changeEvent(self, event):
         if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow() and self.worker is None:
