@@ -14,7 +14,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 import cv2
 import numpy as np
 from PySide6.QtGui import QImage
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from gui.main_gui import EdgePointsApp
 from processing.aerof import AerofCancelled, AerofError
@@ -41,7 +41,8 @@ class TestGui:
         cv2.fillPoly(image, [np.array([[100, 300], [300, 150],
                                      [1100, 300], [300, 450]])], (0, 0, 0))
         assert cv2.imwrite(str(self.image_path), image)
-        self.window = EdgePointsApp(count=100, output=self.folder / 'results')
+        self.window = EdgePointsApp(count=100, output=self.folder / 'results',
+                                    presets_path=self.folder / 'presets.json')
         self.window.show()
         self.application.processEvents()
 
@@ -251,6 +252,7 @@ class TestRunButton:
         assert self.window.run_button.text() == 'Stop'
         assert not self.window.mesh_button.isEnabled() and not self.window.slider.isEnabled()
         assert not self.window.preset_button.isEnabled()
+        assert not self.window.save_preset_button.isEnabled() and not self.window.preset_box.isEnabled()
         self.wait_for_run()
         assert self.calls == [{'mesh_path': mesh_path, 'project': self.folder / 'results' / 'aerof',
                                'simulation': 'unsteady', 'ranks': None,
@@ -427,3 +429,94 @@ class TestPreset:
         assert self.window.slider.value() == 37
         assert self.window.simulation_box.currentData() == 'unsteady'
         assert self.window.cpus_box.currentData() != 2
+
+    def save_named_preset(self, name):
+        with patch('gui.main_gui.QInputDialog.getText', return_value=(name, True)):
+            self.window.save_current_preset()
+
+    def test_saved_preset_restores_all_five_settings_after_reopening(self):
+        self.without_docker_query()
+        self.window.set_docker_cpus(8)
+        self.window.slider.setMaximum(300)
+        self.window.slider.setValue(250)
+        self.window.simulation_box.setCurrentIndex(self.window.simulation_box.findData('pitching'))
+        self.window.cpus_box.setCurrentIndex(self.window.cpus_box.findData(3))
+        self.window.velocity_box.setValue(92.5)
+        self.window.angle_box.setValue(-6.5)
+        self.save_named_preset('My airfoil')
+        saved = json.loads(self.window.presets_path.read_text())
+        assert saved['My airfoil'] == {'points': 250, 'simulation': 'pitching', 'cpus': 3,
+                                      'velocity': 92.5, 'angle_of_attack': -6.5}
+        reopened = EdgePointsApp(presets_path=self.window.presets_path)
+        try:
+            reopened.cpus_query.kill()
+            reopened.cpus_query.waitForFinished(1000)
+            reopened.query_docker_cpus = lambda: None
+            reopened.set_docker_cpus(8)
+            reopened.load_path(self.image_path)
+            reopened.preset_box.setCurrentText('My airfoil')
+            reopened.preset_button.click()
+            assert reopened.slider.value() == 250
+            assert reopened.boundaries[0]['points'].shape == (250, 2)
+            assert reopened.simulation_box.currentData() == 'pitching'
+            assert reopened.cpus_box.currentData() == 3
+            assert reopened.velocity_box.value() == 92.5 and reopened.angle_box.value() == -6.5
+            assert reopened.worker is None
+            reopened.set_docker_cpus(2)
+            assert not reopened.preset_button.isEnabled()
+            assert 'needs 3 CPUs' in reopened.preset_status.text()
+        finally:
+            reopened.close()
+            reopened.deleteLater()
+            self.application.processEvents()
+
+    def test_replacing_a_saved_preset_requires_confirmation(self):
+        self.without_docker_query()
+        self.window.set_docker_cpus(8)
+        self.save_named_preset('Cruise')
+        original = self.window.presets_path.read_text()
+        self.window.velocity_box.setValue(80.0)
+        with patch('gui.main_gui.QMessageBox.question', return_value=QMessageBox.StandardButton.No):
+            self.save_named_preset('Cruise')
+        assert self.window.presets_path.read_text() == original
+        with patch('gui.main_gui.QMessageBox.question', return_value=QMessageBox.StandardButton.Yes):
+            self.save_named_preset('Cruise')
+        assert json.loads(self.window.presets_path.read_text())['Cruise']['velocity'] == 80.0
+
+    @pytest.mark.parametrize('name', ['', '  ', 'Preset 1', 'preset 1'])
+    def test_empty_and_builtin_names_are_not_saved(self, name):
+        self.without_docker_query()
+        self.window.set_docker_cpus(8)
+        with patch('gui.main_gui.QMessageBox.warning') as warning:
+            self.save_named_preset(name)
+        assert warning.called
+        assert not self.window.presets_path.exists()
+
+    def test_save_failure_does_not_add_a_preset_to_the_menu(self):
+        self.without_docker_query()
+        self.window.set_docker_cpus(8)
+        with patch('gui.main_gui.save_presets', side_effect=OSError('Read-only folder')), \
+             patch('gui.main_gui.QMessageBox.critical') as critical:
+            self.save_named_preset('Cruise')
+        assert critical.called
+        assert self.window.preset_box.findText('Cruise') == -1
+        assert not self.window.presets_path.exists()
+
+    @pytest.mark.parametrize('contents', ['not valid JSON', '{"Cruise": {"points": 100}}'])
+    def test_unreadable_presets_are_not_silently_overwritten(self, contents):
+        self.window.presets_path.write_text(contents)
+        reopened = EdgePointsApp(presets_path=self.window.presets_path)
+        try:
+            reopened.cpus_query.kill()
+            reopened.cpus_query.waitForFinished(1000)
+            reopened.query_docker_cpus = lambda: None
+            reopened.set_docker_cpus(8)
+            assert reopened.preset_load_error
+            assert not reopened.save_preset_button.isEnabled()
+            assert reopened.preset_button.isEnabled()
+            reopened.save_current_preset()
+            assert self.window.presets_path.read_text() == contents
+        finally:
+            reopened.close()
+            reopened.deleteLater()
+            self.application.processEvents()

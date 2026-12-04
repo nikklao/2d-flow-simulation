@@ -45,6 +45,12 @@ new run, including an existing case. For pitching, they also apply to the starti
 solution. Preset 1 changes the point count, simulation type, and CPU count; it keeps your
 velocity and angle choices.
 
+To save your own preset, choose the five settings above, open **Preset**, and click
+**Save current settings…**. Enter a name. Saved presets include velocity and angle of
+attack and remain available after restarting the app. Select one from the dropdown
+and click **Apply preset** to restore it. Saving with the same name asks before replacing it.
+Presets are stored in a small `2d-flow-sim/presets.json` file in your user application-data folder.
+
 1. Click **Open image…** and choose a filled silhouette. Sample images are in
    `examples/`.
 2. Set **Points per outline** with the slider. The preview updates as you change it.

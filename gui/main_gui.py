@@ -3,10 +3,10 @@ from pathlib import Path
 import sys
 
 import cv2
-from PySide6.QtCore import QEvent, QProcess, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QProcess, QStandardPaths, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QHBoxLayout, QLabel,
-    QFormLayout, QFrame, QMainWindow, QMessageBox, QProgressBar, QPushButton, QSizePolicy, QSlider, QTabWidget,
+    QFormLayout, QFrame, QInputDialog, QMainWindow, QMessageBox, QProgressBar, QPushButton, QSizePolicy, QSlider, QTabWidget,
     QVBoxLayout, QWidget,
 )
 
@@ -14,6 +14,7 @@ from .edge_points_preview import PreviewWidget
 from .mesh_preview import MeshWidget
 from .aero_results import AeroResultsWidget
 from .aerof_worker import AerofWorker
+from .presets import load_presets, save_presets
 from processing.aerof import choose_ranks
 from processing.edge_points import DATA_DIR, extract_points, load_image, make_summary, save_results as export_results
 
@@ -22,6 +23,7 @@ from processing.edge_points import DATA_DIR, extract_points, load_image, make_su
 SIMULATION_CHOICES = (('steady', 'steady (fastest)'), ('unsteady', 'unsteady'), ('pitching', 'pitching (slowest)'))
 CPUS_TOOLTIP = ('MPI ranks (NP) for AERO-F; the mesh is split into as many subdomains. At most the CPUs Docker can use '
                 '(Docker Desktop: Settings > Resources); more than the physical cores runs slower.')
+PRESET_1 = {'points': 100, 'simulation': 'steady', 'cpus': 2}
 
 
 class EdgePointsApp(QMainWindow):
@@ -32,7 +34,7 @@ class EdgePointsApp(QMainWindow):
     simulation_finished = Signal(object)
 
     def __init__(self, count=100, output=None, foreground='auto',
-                 threshold=None, min_area=25, include_holes=False):
+                 threshold=None, min_area=25, include_holes=False, presets_path=None):
         super().__init__()
         if not isinstance(count, int) or isinstance(count, bool) or count < 3:
             raise ValueError('Point count must be an integer of at least 3.')
@@ -51,6 +53,16 @@ class EdgePointsApp(QMainWindow):
         self.worker = None # the AERO-F run in progress
         self.simulation = None # run_aerof()'s result for the last finished simulation
         self.run_stages = []
+        if presets_path is None:
+            folder = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.GenericDataLocation)
+            presets_path = Path(folder) / '2d-flow-sim' / 'presets.json'
+        self.presets_path = Path(presets_path)
+        self.saved_presets = {}
+        self.preset_load_error = ''
+        try:
+            self.saved_presets = load_presets(self.presets_path)
+        except (OSError, ValueError) as error:
+            self.preset_load_error = f'Could not read saved presets: {error}'
         self.setWindowTitle('2D Flow Studio')
         self.resize(1120, 800)
         self.setMinimumSize(820, 600)
@@ -291,22 +303,37 @@ class EdgePointsApp(QMainWindow):
         preset_layout = QVBoxLayout(self.preset_tab)
         preset_layout.setContentsMargins(20, 20, 20, 20)
         preset_layout.setSpacing(12)
-        preset_title = QLabel('Preset 1')
+        preset_title = QLabel('Presets')
         preset_title.setObjectName('sectionTitle')
         preset_layout.addWidget(preset_title)
+        self.preset_box = QComboBox()
+        self.preset_box.setMinimumWidth(240)
+        self.preset_box.setAccessibleName('Saved preset')
+        self.preset_box.addItem('Preset 1')
+        self.preset_box.addItems(list(self.saved_presets))
+        preset_layout.addWidget(self.preset_box, 0, Qt.AlignmentFlag.AlignLeft)
         preset_settings = QFormLayout()
         preset_settings.setVerticalSpacing(10)
-        preset_settings.addRow('Points per outline', QLabel('100'))
-        preset_settings.addRow('Simulation', QLabel('Steady'))
-        preset_settings.addRow('CPUs', QLabel('2'))
+        self.preset_labels = {}
+        for key, label in (('points', 'Points per outline'), ('simulation', 'Simulation'), ('cpus', 'CPUs'),
+                           ('velocity', 'Velocity (m/s)'), ('angle_of_attack', 'Angle of attack (°)')):
+            self.preset_labels[key] = QLabel()
+            preset_settings.addRow(label, self.preset_labels[key])
         preset_layout.addLayout(preset_settings)
-        self.preset_button = QPushButton('Apply preset 1')
+        preset_buttons = QHBoxLayout()
+        self.preset_button = QPushButton('Apply preset')
         self.preset_button.setProperty('primary', True)
         self.preset_button.clicked.connect(self.apply_preset)
-        preset_layout.addWidget(self.preset_button, 0, Qt.AlignmentFlag.AlignLeft)
+        preset_buttons.addWidget(self.preset_button)
+        self.save_preset_button = QPushButton('Save current settings…')
+        self.save_preset_button.clicked.connect(self.save_current_preset)
+        preset_buttons.addWidget(self.save_preset_button)
+        preset_buttons.addStretch()
+        preset_layout.addLayout(preset_buttons)
         self.preset_status = QLabel()
         self.preset_status.setObjectName('mutedLabel')
         self.preset_status.setWordWrap(True)
+        self.preset_status.setTextFormat(Qt.TextFormat.PlainText)
         preset_layout.addWidget(self.preset_status)
         preset_layout.addStretch()
         self.tabs.addTab(self.preset_tab, 'Preset')
@@ -329,6 +356,7 @@ class EdgePointsApp(QMainWindow):
         self.status = QLabel('Open an image, then move the slider.')
         self.status.setObjectName('statusBar')
         self.status.setWordWrap(True)
+        self.status.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.status)
         # Ask Docker how many CPUs it can use, in the background (again whenever the window comes to the front, in
         # case Docker Desktop was started or its settings changed meanwhile).
@@ -338,6 +366,7 @@ class EdgePointsApp(QMainWindow):
         self.cpus_query.errorOccurred.connect(self.docker_cpus_failed)
         self.set_docker_cpus(None, 'Asking Docker how many CPUs it can use…')
         self.query_docker_cpus()
+        self.show_preset()
         # Wide enough for the whole toolbar (+ the window's side margins); the CPU menu's "auto" is about as wide as "48".
         self.setMinimumWidth(max(820, toolbar_panel.sizeHint().width() + 48))
 
@@ -355,34 +384,108 @@ class EdgePointsApp(QMainWindow):
         self.slider.valueChanged.connect(self.update_preset_state)
         self.simulation_box.currentIndexChanged.connect(self.update_preset_state)
         self.cpus_box.currentIndexChanged.connect(self.update_preset_state)
+        self.velocity_box.valueChanged.connect(self.update_preset_state)
+        self.angle_box.valueChanged.connect(self.update_preset_state)
+        self.preset_box.currentIndexChanged.connect(self.show_preset)
+
+    def selected_preset(self):
+        if self.preset_box.currentText() == 'Preset 1':
+            return PRESET_1
+        return self.saved_presets[self.preset_box.currentText()]
+
+    def show_preset(self, index=None):
+        preset = self.selected_preset()
+        for key, label in self.preset_labels.items():
+            value = preset.get(key, 'Keep current')
+            if key == 'simulation':
+                value = value.capitalize()
+            label.setText(str(value))
+        self.update_preset_state()
+
+    def save_current_preset(self):
+        """Save the five current controls under a name chosen by the user."""
+        if self.worker is not None or self.cpus_box.currentData() is None or self.preset_load_error:
+            return
+        name, accepted = QInputDialog.getText(self, 'Save preset', 'Preset name:')
+        if not accepted:
+            return
+        name = name.strip()
+        if not name or name.casefold() == 'preset 1':
+            QMessageBox.warning(self, 'Choose a name', 'Enter a name other than Preset 1.')
+            return
+        try:
+            # Read again so presets saved in another app window are kept too.
+            presets = load_presets(self.presets_path)
+            if name in presets:
+                answer = QMessageBox.question(
+                    self, 'Replace preset?', f'Replace the saved settings for "{name}"?',
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No)
+                if answer != QMessageBox.StandardButton.Yes:
+                    return
+            presets[name] = {'points': self.slider.value(), 'simulation': self.simulation_box.currentData(),
+                             'cpus': self.cpus_box.currentData(), 'velocity': self.velocity_box.value(),
+                             'angle_of_attack': self.angle_box.value()}
+            save_presets(self.presets_path, presets)
+        except (OSError, ValueError) as error:
+            QMessageBox.critical(self, 'Could not save preset', str(error))
+            return
+        self.saved_presets = presets
+        self.preset_box.blockSignals(True)
+        self.preset_box.clear()
+        self.preset_box.addItem('Preset 1')
+        self.preset_box.addItems(list(presets))
+        self.preset_box.setCurrentText(name)
+        self.preset_box.blockSignals(False)
+        self.show_preset()
+        self.preset_status.setText(f'Saved "{name}".')
+        self.status.setText(f'Saved preset "{name}".')
 
     def apply_preset(self):
-        """Apply all three preset settings without starting a simulation."""
-        if self.worker is not None or self.docker_cpus is None or self.docker_cpus < 2:
+        """Apply the selected settings without starting a simulation."""
+        preset = self.selected_preset()
+        name = self.preset_box.currentText()
+        if self.worker is not None or self.docker_cpus is None or self.docker_cpus < preset['cpus']:
             self.update_preset_state()
             return
-        points_changed = self.slider.value() != 100
-        self.slider.setValue(100)
-        self.simulation_box.setCurrentIndex(self.simulation_box.findData('steady'))
-        self.cpus_box.setCurrentIndex(self.cpus_box.findData(2))
-        if points_changed and self.image is not None:
+        points_changed = self.slider.value() != preset['points']
+        self.slider.setMaximum(max(self.slider.maximum(), preset['points']))
+        self.slider.setValue(preset['points'])
+        self.simulation_box.setCurrentIndex(self.simulation_box.findData(preset['simulation']))
+        self.cpus_box.setCurrentIndex(self.cpus_box.findData(preset['cpus']))
+        if 'velocity' in preset:
+            self.velocity_box.setValue(preset['velocity'])
+        if 'angle_of_attack' in preset:
+            self.angle_box.setValue(preset['angle_of_attack'])
+        if self.image is not None and (points_changed or self.update_timer.isActive()):
             self.update_preview()
-        self.preset_status.setText('Preset 1 applied.')
-        self.status.setText('Preset 1 applied: 100 points per outline, steady, 2 CPUs.')
+        self.preset_status.setText(f'{name} applied.')
+        self.status.setText(f'{name} applied: {self.slider.value()} points per outline, '
+                            f'{self.simulation_box.currentData()}, {self.cpus_box.currentData()} CPUs, '
+                            f'{self.velocity_box.value():g} m/s, {self.angle_box.value():g}°.')
 
     def update_preset_state(self, value=None):
-        available = self.worker is None and self.docker_cpus is not None and self.docker_cpus >= 2
+        preset = self.selected_preset()
+        name = self.preset_box.currentText()
+        available = self.worker is None and self.docker_cpus is not None and self.docker_cpus >= preset['cpus']
         self.preset_button.setEnabled(available)
+        self.preset_box.setEnabled(self.worker is None)
+        self.save_preset_button.setEnabled(
+            self.worker is None and self.cpus_box.currentData() is not None and not self.preset_load_error)
         if self.worker is not None:
             message = 'Available after the simulation finishes.'
         elif self.docker_cpus is None:
             message = ('Checking Docker…' if self.cpus_query.state() != QProcess.ProcessState.NotRunning
                        else 'Start Docker Desktop to use this preset.')
-        elif self.docker_cpus < 2:
-            message = 'This preset needs 2 CPUs. Docker has 1 available.'
-        elif (self.slider.value() == 100 and self.simulation_box.currentData() == 'steady'
-              and self.cpus_box.currentData() == 2):
-            message = 'Current settings match Preset 1.'
+        elif self.preset_load_error:
+            message = self.preset_load_error
+        elif self.docker_cpus < preset['cpus']:
+            message = f'This preset needs {preset["cpus"]} CPUs. Docker has {self.docker_cpus} available.'
+        elif (self.slider.value() == preset['points'] and self.simulation_box.currentData() == preset['simulation']
+              and self.cpus_box.currentData() == preset['cpus']
+              and self.velocity_box.value() == preset.get('velocity', self.velocity_box.value())
+              and self.angle_box.value() == preset.get('angle_of_attack', self.angle_box.value())):
+            message = f'Current settings match {name}.'
         else:
             message = 'Ready to apply.'
         self.preset_status.setText(message)
