@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from processing.aerof import (IMAGE, SIMULATIONS, AerofRunner, check_mesh, choose_ranks, docker_command, quarter_chord,
-                              run_aerof, setup_case)
+                              run_aerof, set_inlet_conditions, setup_case)
 from processing.edge_points import DATA_DIR
 from processing.mesh import mesh
 
@@ -68,6 +68,35 @@ def test_setup_case_keeps_edited_decks(diamond_mesh, tmp_path):
     assert 'MaxTime = 0.1;' in deck.read_text()
     setup_case(diamond_mesh, tmp_path, 'tuned', overwrite_decks=True)
     assert 'MaxTime = 0.2;' in deck.read_text()
+
+
+def test_flow_settings_update_existing_decks_without_replacing_other_edits(diamond_mesh, tmp_path):
+    case = setup_case(diamond_mesh, tmp_path / 'aerof')
+    steady = case / 'FluidFile.steady'
+    steady.write_text(steady.read_text().replace('MaxIts = 500;', 'MaxIts = 20;'))
+    for speed, angle in ((40.0, -3.0), (80.0, 7.0)):
+        set_inlet_conditions(case, ['steady', 'pitching'], speed, angle)
+        for simulation in ('steady', 'pitching'):
+            text = (case / f'FluidFile.{simulation}').read_text()
+            inlet = text.split('under Inlet {', 1)[1].split('}', 1)[0]
+            assert inlet.count('Velocity =') == 1
+            assert f'Velocity = {speed};' in inlet
+            assert 'Mach =' not in inlet
+            assert 'Alpha = 0.0;' in inlet and f'Beta = {angle};' in inlet
+            assert 'Density = 1.3;' in inlet and 'Pressure = 100000.0;' in inlet
+            assert 'Beta = 0.3333333333333333' in text
+    assert 'MaxIts = 20;' in steady.read_text()
+    assert 'Mach = 0.2;' in (case / 'FluidFile.unsteady').read_text()
+
+
+@pytest.mark.parametrize('settings', [
+    {'velocity': 0}, {'velocity': -1}, {'velocity': float('nan')}, {'velocity': float('inf')},
+    {'angle_of_attack': -91}, {'angle_of_attack': 91}, {'angle_of_attack': float('nan')},
+])
+def test_invalid_flow_settings_are_rejected_before_docker_starts(tmp_path, settings):
+    with pytest.raises(ValueError):
+        run_aerof(tmp_path / 'missing.top', tmp_path / 'aerof', **settings)
+    assert not (tmp_path / 'aerof').exists()
 
 
 def test_meshes_with_unused_nodes_are_refused(tmp_path):
@@ -214,3 +243,20 @@ def test_unsteady_starts_from_uniform_flow(diamond_mesh, data_tmp_path, native):
     first = read_xpost(case / 'postpro.unsteady' / 'Mach.xpost')[0]
     assert first[0] == 0.0
     np.testing.assert_allclose(first[1], 0.4)                       # free-stream Mach everywhere
+
+
+@pytest.mark.skipif(not docker_ready(), reason='no Docker or no AERO-F image')
+def test_docker_uses_the_selected_speed_and_angle_on_each_run(diamond_mesh, data_tmp_path):
+    project = data_tmp_path / 'aerof'
+    case = setup_case(diamond_mesh, project)
+    shorten(case, 'unsteady', 'MaxTime = 0.2;', 'MaxTime = 0.002;')
+    for speed, angle in ((42.0, -7.0), (60.0, 6.0)):
+        result = run_aerof(diamond_mesh, project, 'unsteady', ranks=1,
+                           velocity=speed, angle_of_attack=angle, echo=lambda *args: None)
+        lines = (case / 'postpro.unsteady/Velocity.xpost').read_text().splitlines()
+        nodes = int(lines[1])
+        velocities = np.array([line.split() for line in lines[3:3 + nodes]], dtype=float)
+        expected = [speed * np.cos(np.deg2rad(angle)), speed * np.sin(np.deg2rad(angle)), 0.0]
+        # The solver's text export rounds the field values to a few significant digits.
+        np.testing.assert_allclose(velocities, np.tile(expected, (nodes, 1)), rtol=5e-5, atol=1e-8)
+        assert result['exodus'].stat().st_size > 0

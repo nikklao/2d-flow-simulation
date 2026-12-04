@@ -219,8 +219,10 @@ class TestRunButton:
     def start_run(self, fake_run_aerof):
         self.window.load_path(self.image_path)
         self.calls = []
-        def run_aerof(mesh_path, project, simulation='pitching', ranks=None, echo=print, runner=None):
-            self.calls.append({'mesh_path': mesh_path, 'project': project, 'simulation': simulation, 'ranks': ranks})
+        def run_aerof(mesh_path, project, simulation='pitching', ranks=None, echo=print, runner=None,
+                      velocity=None, angle_of_attack=None):
+            self.calls.append({'mesh_path': mesh_path, 'project': project, 'simulation': simulation, 'ranks': ranks,
+                               'velocity': velocity, 'angle_of_attack': angle_of_attack})
             echo('== Running AERO-F: test')
             return fake_run_aerof(runner)
         self.patches = [patch('gui.aerof_worker.AerofRunner', FakeRunner),
@@ -251,7 +253,8 @@ class TestRunButton:
         assert not self.window.preset_button.isEnabled()
         self.wait_for_run()
         assert self.calls == [{'mesh_path': mesh_path, 'project': self.folder / 'results' / 'aerof',
-                               'simulation': 'unsteady', 'ranks': None}]
+                               'simulation': 'unsteady', 'ranks': None,
+                               'velocity': 65.63, 'angle_of_attack': 5.0}]
         assert finished == [result] and self.window.simulation is result
         assert self.window.tabs.currentWidget() is self.window.aero_results
         assert 'finished' in self.window.status.text() and 'case.exo' in self.window.status.text()
@@ -324,7 +327,7 @@ class TestRunButton:
         self.window.set_docker_cpus(4)
         assert box.currentData() == 4
 
-    def test_run_uses_the_chosen_simulation_and_cpus(self):
+    def test_run_uses_the_chosen_simulation_cpus_and_flow_settings(self):
         box = self.window.simulation_box
         assert [box.itemText(i) for i in range(box.count())] == ['steady (fastest)', 'unsteady', 'pitching (slowest)']
         assert box.currentData() == 'unsteady'
@@ -332,11 +335,16 @@ class TestRunButton:
         self.window.set_docker_cpus(8)
         self.window.cpus_box.setCurrentIndex(2)                 # 3 CPUs
         box.setCurrentIndex(0)                                  # steady
+        self.window.velocity_box.setValue(80.0)
+        self.window.angle_box.setValue(-3.0)
         self.start_run(lambda runner: {'simulation': 'steady', 'ranks': 3, 'exodus': Path('case.exo')})
         assert not box.isEnabled() and not self.window.cpus_box.isEnabled()
+        assert not self.window.velocity_box.isEnabled() and not self.window.angle_box.isEnabled()
         self.wait_for_run()
         assert self.calls[0]['simulation'] == 'steady' and self.calls[0]['ranks'] == 3
+        assert self.calls[0]['velocity'] == 80.0 and self.calls[0]['angle_of_attack'] == -3.0
         assert box.isEnabled() and self.window.cpus_box.isEnabled()
+        assert self.window.velocity_box.isEnabled() and self.window.angle_box.isEnabled()
 
     @pytest.mark.skipif(not docker_ready(), reason='no Docker or no AERO-F image')
     def test_run_button_runs_steady_in_docker(self):
@@ -391,6 +399,8 @@ class TestPreset:
         self.window.update_preview()
         self.window.mesh_path = self.folder / 'old.top'
         self.window.cpus_box.setCurrentIndex(self.window.cpus_box.findData(6))
+        self.window.velocity_box.setValue(80.0)
+        self.window.angle_box.setValue(-3.0)
         self.window.tabs.setCurrentWidget(self.window.preset_tab)
         self.window.preset_button.click()
         assert self.window.tabs.tabText(self.window.tabs.indexOf(self.window.preset_tab)) == 'Preset'
@@ -400,6 +410,7 @@ class TestPreset:
         assert self.window.mesh_path is None
         assert self.window.simulation_box.currentData() == 'steady'
         assert self.window.cpus_box.currentData() == 2
+        assert self.window.velocity_box.value() == 80.0 and self.window.angle_box.value() == -3.0
         assert self.window.output == self.folder / 'results'
         assert self.window.worker is None
         assert self.window.preset_status.text() == 'Preset 1 applied.'

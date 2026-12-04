@@ -5,7 +5,7 @@ import sys
 import cv2
 from PySide6.QtCore import QEvent, QProcess, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLabel,
+    QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QHBoxLayout, QLabel,
     QFormLayout, QFrame, QMainWindow, QMessageBox, QProgressBar, QPushButton, QSizePolicy, QSlider, QTabWidget,
     QVBoxLayout, QWidget,
 )
@@ -79,13 +79,14 @@ class EdgePointsApp(QMainWindow):
                 background: #ffffff; border: 1px solid #e1e7f0; border-radius: 11px;
             }
             QFrame#divider { color: #e5eaf1; background: #e5eaf1; max-width: 1px; }
-            QPushButton, QComboBox {
+            QPushButton, QComboBox, QDoubleSpinBox {
                 color: #34445a; background: #ffffff; border: 1px solid #d7e0eb;
                 border-radius: 7px; padding: 8px 13px; min-height: 18px;
             }
             QPushButton:hover, QComboBox:hover { background: #f5f8ff; border-color: #b7c8e5; }
             QPushButton:pressed { background: #eaf1ff; }
             QPushButton:disabled { color: #9aa6b5; background: #f1f3f6; border-color: #e3e7ed; }
+            QDoubleSpinBox:disabled { color: #9aa6b5; background: #f1f3f6; border-color: #e3e7ed; }
             QPushButton[primary="true"] {
                 color: #ffffff; background: #2563eb; border-color: #2563eb; font-weight: 600;
             }
@@ -207,6 +208,38 @@ class EdgePointsApp(QMainWindow):
         toolbar.addStretch()
         layout.addWidget(toolbar_panel)
         self.toolbar_panel = toolbar_panel
+
+        flow_panel = QFrame()
+        flow_panel.setObjectName('panel')
+        flow_row = QHBoxLayout(flow_panel)
+        flow_row.setContentsMargins(14, 10, 14, 10)
+        flow_row.setSpacing(12)
+        flow_row.addWidget(QLabel('Velocity (m/s)'))
+        self.velocity_box = QDoubleSpinBox()
+        self.velocity_box.setRange(0.01, 1000.0)
+        self.velocity_box.setDecimals(2)
+        self.velocity_box.setSingleStep(5.0)
+        # Mach 0.2 at the template's pressure and density is approximately 65.63 m/s.
+        self.velocity_box.setValue(65.63)
+        self.velocity_box.setKeyboardTracking(False)
+        self.velocity_box.setAccessibleName('Velocity in metres per second')
+        self.velocity_box.setToolTip('Incoming flow speed in metres per second.')
+        self.velocity_box.setMinimumWidth(120)
+        flow_row.addWidget(self.velocity_box)
+        flow_row.addSpacing(12)
+        flow_row.addWidget(QLabel('Angle of attack (°)'))
+        self.angle_box = QDoubleSpinBox()
+        self.angle_box.setRange(-90.0, 90.0)
+        self.angle_box.setDecimals(1)
+        self.angle_box.setSingleStep(0.5)
+        self.angle_box.setValue(5.0)
+        self.angle_box.setKeyboardTracking(False)
+        self.angle_box.setAccessibleName('Angle of attack in degrees')
+        self.angle_box.setToolTip('Incoming flow angle in degrees. Pitching adds motion around this angle.')
+        self.angle_box.setMinimumWidth(100)
+        flow_row.addWidget(self.angle_box)
+        flow_row.addStretch()
+        layout.addWidget(flow_panel)
 
         image_panel = QFrame()
         image_panel.setObjectName('panel')
@@ -532,6 +565,8 @@ class EdgePointsApp(QMainWindow):
         self.worker = AerofWorker(self.mesh_path, self.mesh_path.parent / 'aerof',
                                   simulation=self.simulation_box.currentData(),
                                   ranks=self.cpus_box.currentData(),   # None: AERO-F's default for Docker's CPUs
+                                  velocity=self.velocity_box.value(),
+                                  angle_of_attack=self.angle_box.value(),
                                   parent=self)
         self.worker.message.connect(self.show_progress)
         self.worker.succeeded.connect(self.simulation_succeeded)
@@ -559,7 +594,8 @@ class EdgePointsApp(QMainWindow):
 
     def set_running(self, running):
         """While AERO-F runs, keep the points and the mesh as they are, and turn the run button into Stop."""
-        for widget in (self.open_button, self.slider, self.flip, self.simulation_box, self.cpus_box):
+        for widget in (self.open_button, self.slider, self.flip, self.simulation_box, self.cpus_box,
+                       self.velocity_box, self.angle_box):
             widget.setEnabled(not running)
         for button in (self.save_button, self.mesh_button):
             button.setEnabled(not running and bool(self.boundaries))

@@ -169,6 +169,37 @@ def outputs(case_dir, simulation):
             'references': case_dir / f'references.{simulation}'}
 
 
+def set_inlet_conditions(case_dir, simulations, velocity=None, angle_of_attack=None):
+    """Update only the inlet settings chosen in the GUI; keep other case edits."""
+    for simulation in simulations:
+        deck = case_dir / f'FluidFile.{simulation}'
+        lines = []
+        in_inlet = False
+        found_inlet = False
+        for line in deck.read_text().splitlines(keepends=True):
+            if line.strip() == 'under Inlet {':
+                in_inlet = True
+                found_inlet = True
+            elif in_inlet and line.strip() == '}':
+                if velocity is not None:
+                    lines.append(f'    Velocity = {velocity};\n')
+                if angle_of_attack is not None:
+                    # Beta turns the flow in this mesh's x-y plane; Alpha points out of the plane.
+                    lines.append(f'    Alpha = 0.0;\n    Beta = {angle_of_attack};\n')
+                in_inlet = False
+            if in_inlet:
+                name = line.split('=', 1)[0].strip()
+                # Mach takes priority over Velocity in AERO-F, so remove it when using m/s.
+                if velocity is not None and name in ('Mach', 'Velocity'):
+                    continue
+                if angle_of_attack is not None and name in ('Alpha', 'Beta'):
+                    continue
+            lines.append(line)
+        if not found_inlet:
+            raise ValueError(f'No Inlet block found in {deck}.')
+        deck.write_text(''.join(lines), newline='\n')
+
+
 def steady_convergence(case_dir):
     """Return (iterations, relative residual) at the end of the steady run, from results.steady/Residual.out."""
     rows = [line.split() for line in (Path(case_dir) / 'results.steady' / 'Residual.out').read_text().splitlines()
@@ -325,7 +356,7 @@ class AerofRunner:
 
 
 def run_aerof(mesh_path, project, simulation='pitching', case=None, ranks=None, native=False, image=IMAGE,
-              echo=print, runner=None):
+              echo=print, runner=None, velocity=None, angle_of_attack=None):
     """Set up the case for this mesh, preprocess, run one simulation and post-process it; return the output paths.
 
     simulation is 'steady', 'unsteady' or 'pitching'. A simulation that starts from another one's solution (pitching
@@ -336,6 +367,8 @@ def run_aerof(mesh_path, project, simulation='pitching', case=None, ranks=None, 
     count.
     runner is an AerofRunner to use instead of a new one (native and image are then ignored); keep it to be able to
     stop the run from another thread with runner.cancel().
+    velocity is the inlet speed in m/s; angle_of_attack is in degrees in the mesh's x-y plane. When omitted,
+    existing case settings are kept. For pitching, both the steady and pitching decks use the chosen settings.
     Returns {'case': case folder, 'simulation', 'ranks', 'exodus', 'forces', 'log', 'references': this simulation's
     outputs, 'runs': {simulation: outputs} for every simulation run}.
     """
@@ -343,6 +376,10 @@ def run_aerof(mesh_path, project, simulation='pitching', case=None, ranks=None, 
         raise ValueError(f'simulation must be one of {SIMULATIONS}.')
     if ranks is not None and (isinstance(ranks, bool) or not isinstance(ranks, int) or ranks < 1):
         raise ValueError(f'ranks must be a whole number, at least 1 (got {ranks!r}).')
+    if velocity is not None and (not np.isfinite(velocity) or velocity <= 0):
+        raise ValueError('Velocity must be a positive number in m/s.')
+    if angle_of_attack is not None and (not np.isfinite(angle_of_attack) or not -90 <= angle_of_attack <= 90):
+        raise ValueError('Angle of attack must be between -90 and 90 degrees.')
     if runner is None:
         runner = AerofRunner(native=native, image=image, echo=echo)
     native = runner.native
@@ -355,6 +392,9 @@ def run_aerof(mesh_path, project, simulation='pitching', case=None, ranks=None, 
     project = Path(project)
     case_dir = setup_case(mesh_path, project, case)
     workdir = case_dir.relative_to(project)
+    chain = [STARTS_FROM[simulation], simulation] if simulation in STARTS_FROM else [simulation]
+    if velocity is not None or angle_of_attack is not None:
+        set_inlet_conditions(case_dir, chain, velocity, angle_of_attack)
     # prepro.sh splits the mesh into NPF subdomains, one per rank. It runs before every solve (it takes a second), so
     # the steady run and the pitching run that starts from it always use the same split.
     env = {'NPF': ranks}
@@ -366,7 +406,6 @@ def run_aerof(mesh_path, project, simulation='pitching', case=None, ranks=None, 
     except AerofTimeout as error:
         raise AerofTimeout(f'{error}\nsower may have hung while splitting the mesh for {ranks} rank(s); '
                            'try another rank count.') from None
-    chain = [STARTS_FROM[simulation], simulation] if simulation in STARTS_FROM else [simulation]
     runs = {}
     for current in chain:
         paths = outputs(case_dir, current)
