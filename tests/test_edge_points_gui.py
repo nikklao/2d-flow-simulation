@@ -142,7 +142,7 @@ class TestGui:
     def test_aerodynamics_tab_loads_pressure_data_and_plots_results(self):
         path = self.folder / 'case.unsteady.exo'
         from tests.test_aero_visualization import write_exodus
-        write_exodus(path)
+        write_exodus(path, scale=40)
         force_path = self.folder / 'LiftandDrag.out'
         force_path.write_text('0 0.0 0 0 1.5 2.5 0\n10 0.1 0 1 1.7 2.8 0\n')
         widget = self.window.aero_results
@@ -150,8 +150,13 @@ class TestGui:
         assert widget.fields['pressure'].shape == (2, 4)
         assert widget.frame_slider.maximum() == 1
         assert len(widget.force_axes.lines) == 3
+        initial_levels = widget.field_levels['pressure'].copy()
+        assert widget.figure.axes[0].get_xlim() == (18, 22)
+        assert widget.figure.axes[0].get_ylim() == (18, 22)
         widget.frame_slider.setValue(1)
         assert widget.frame == 1
+        np.testing.assert_array_equal(widget.field_levels['pressure'], initial_levels)
+        assert widget.figure.axes[0].get_xlim() == widget.plot_bounds[0]
         assert 't=0.1 s' in widget.frame_label.text()
         assert 'Loaded 2 field frame(s)' in widget.status.text()
 
