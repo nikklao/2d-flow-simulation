@@ -3,6 +3,7 @@ from pathlib import Path
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 import matplotlib.tri as mtri
+import numpy as np
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QFileDialog, QHBoxLayout, QLabel, QPushButton, QSlider, QVBoxLayout, QWidget,
@@ -21,6 +22,8 @@ class AeroResultsWidget(QWidget):
         self.fields = None
         self.forces = None
         self.triangulation = None
+        self.field_levels = None
+        self.plot_bounds = None
         self.frame = 0
 
         layout = QVBoxLayout(self)
@@ -95,6 +98,27 @@ class AeroResultsWidget(QWidget):
         self.fields = fields
         self.triangulation = mtri.Triangulation(
             fields['coordinates'][:, 0], fields['coordinates'][:, 1], fields['triangles'])
+        self.field_levels = {}
+        for name in ('pressure', 'velocity', 'mach'):
+            values = fields[name]
+            lower, upper = float(values.min()), float(values.max())
+            if lower == upper:
+                padding = max(abs(lower), 1.0) * 1e-6
+                lower -= padding
+                upper += padding
+            self.field_levels[name] = np.linspace(lower, upper, 25)
+        coordinates = fields['coordinates']
+        minimum, maximum = coordinates.min(axis=0), coordinates.max(axis=0)
+        center = (minimum + maximum) / 2
+        domain_span = float((maximum - minimum).max())
+        # AERO-F meshes use a large far-field boundary around a unit-chord body.
+        # Keep small standalone meshes fully visible, but zoom into large domains.
+        view_span = domain_span * 0.1 if domain_span > 5 else domain_span
+        half_span = view_span / 2
+        self.plot_bounds = (
+            (center[0] - half_span, center[0] + half_span),
+            (center[1] - half_span, center[1] + half_span),
+        )
         self.frame = 0
         self.play_timer.stop()
         self.play_button.setText('Play')
@@ -163,15 +187,19 @@ class AeroResultsWidget(QWidget):
         self.figure.clear()
         pressure_axes, velocity_axes, mach_axes, force_axes = self.figure.subplots(2, 2).flat
         plots = (
-            (pressure_axes, fields['pressure'][self.frame], 'Pressure', 'Pressure (Pa)', 'coolwarm'),
-            (velocity_axes, fields['velocity'][self.frame], 'Velocity magnitude', 'Velocity (m/s)', 'viridis'),
-            (mach_axes, fields['mach'][self.frame], 'Mach number', 'Mach', 'plasma'),
+            (pressure_axes, 'pressure', 'Pressure', 'Pressure (Pa)', 'coolwarm'),
+            (velocity_axes, 'velocity', 'Velocity magnitude', 'Velocity (m/s)', 'viridis'),
+            (mach_axes, 'mach', 'Mach number', 'Mach', 'plasma'),
         )
-        for axes, values, title, colorbar_label, cmap in plots:
-            contour = axes.tricontourf(self.triangulation, values, levels=24, cmap=cmap)
+        for axes, name, title, colorbar_label, cmap in plots:
+            values = fields[name][self.frame]
+            contour = axes.tricontourf(
+                self.triangulation, values, levels=self.field_levels[name], cmap=cmap)
             self.figure.colorbar(contour, ax=axes, label=colorbar_label, pad=0.02)
             axes.set_title(title)
-            axes.set_aspect('equal', adjustable='datalim')
+            axes.set_aspect('equal', adjustable='box')
+            axes.set_xlim(*self.plot_bounds[0])
+            axes.set_ylim(*self.plot_bounds[1])
             axes.set_xlabel('x (m)')
             axes.set_ylabel('y (m)')
             axes.tick_params(labelsize=7)
