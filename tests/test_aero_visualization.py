@@ -7,7 +7,7 @@ from processing.aero_visualization import (
 )
 
 
-def write_exodus(path):
+def write_exodus(path, scale=1):
     with netcdf_file(path, mode='w') as dataset:
         dataset.createDimension('num_nodes', 4)
         dataset.createDimension('num_dim', 2)
@@ -17,7 +17,7 @@ def write_exodus(path):
         dataset.createDimension('len_name', 33)
         dataset.createDimension('time_step', 2)
         for name, values in (
-                ('coordx', [0, 1, 1, 0]), ('coordy', [0, 0, 1, 1])):
+                ('coordx', [0, scale, scale, 0]), ('coordy', [0, 0, scale, scale])):
             dataset.createVariable(name, 'd', ('num_nodes',))[:] = values
         dataset.createVariable('time_whole', 'd', ('time_step',))[:] = [0, 0.1]
         dataset.createVariable(
