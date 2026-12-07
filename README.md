@@ -2,7 +2,7 @@
 
 Open a filled silhouette, preview evenly spaced points along its outline, export
 coordinates and images, and generate a mesh for a 2D flow simulation with AERO-F. 
-Its Aerodynamics tab can plot pressure samples and estimate pressure forces from a CSV.
+Its Aerodynamics window displays AERO-F field plots and lift/drag histories.
 The flow solver is not compiled here: it is provided as a container image that GitHub
 builds from `docker/Dockerfile` (see [Flow solver (AERO-F)](#flow-solver-aero-f)).
 
@@ -79,16 +79,18 @@ Presets are stored in a small `2d-flow-sim/presets.json` file in your user appli
 The preview may be resized without changing exported coordinates; coordinates use the
 original image's pixel grid.
 
-### Aerodynamics tab
+### Aerodynamics window
 
-The tab loads a CSV of **already extracted** surface pressure samples. It does not run
-the solver or parse AERO-F result files.  Required columns are `x`, `y`, and `pressure`;
-an angle column is optional for a single case. For multiple cases, use
-`angle_of_attack_deg` (also accepted: `angle_of_attack`, `alpha`, or `aoa`). Each angle's
-rows must list one closed body contour in boundary order; do not repeat the first point
-at the end. Use mesh coordinates in metres (x right, y up) and gauge pressure in pascals.
+Click **Aerodynamics…** at the top of the app to open a separate, resizable results
+window. It also opens automatically when a simulation finishes. You can maximize it
+to give the plots more room; on smaller screens, scroll to see the full plot grid.
+The main window stays usable while Aerodynamics is open.
 
-The tab calculates pressure forces and plots them against angle of attack
+Click **Load AERO-F .exo…** to view pressure, velocity magnitude, and Mach number.
+Use the frame slider or **Play** to browse an unsteady run. The matching
+`LiftandDrag.out` is loaded automatically when found; **Load lift/drag…** lets you
+choose another force history to plot against time. Closing the window pauses playback
+and keeps the loaded results and selected frame available when you reopen it.
 
 ## Command-line use
 

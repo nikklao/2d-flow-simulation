@@ -2,11 +2,13 @@ from pathlib import Path
 
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
+from matplotlib.ticker import MaxNLocator
 import matplotlib.tri as mtri
 import numpy as np
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
-    QFileDialog, QHBoxLayout, QLabel, QPushButton, QSlider, QVBoxLayout, QWidget,
+    QFileDialog, QFrame, QHBoxLayout, QLabel, QMainWindow, QPushButton, QScrollArea,
+    QSizePolicy, QSlider, QVBoxLayout, QWidget,
 )
 
 from processing.aero_visualization import (
@@ -42,9 +44,14 @@ class AeroResultsWidget(QWidget):
         self.play_button.clicked.connect(self.toggle_playback)
         self.play_button.setEnabled(False)
         controls.addWidget(self.play_button)
-        self.filename = QLabel('No AERO-F results loaded.')
-        controls.addWidget(self.filename, 1)
+        controls.addStretch()
         layout.addLayout(controls)
+
+        self.filename = QLabel('No AERO-F results loaded.')
+        self.filename.setTextFormat(Qt.TextFormat.PlainText)
+        self.filename.setWordWrap(True)
+        self.filename.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        layout.addWidget(self.filename)
 
         navigation = QHBoxLayout()
         navigation.addWidget(QLabel('Frame'))
@@ -59,9 +66,15 @@ class AeroResultsWidget(QWidget):
         navigation.addWidget(self.frame_label)
         layout.addLayout(navigation)
 
-        self.figure = Figure(facecolor='#ffffff')
+        self.figure = Figure(facecolor='#ffffff', layout='constrained')
         self.canvas = FigureCanvasQTAgg(self.figure)
-        layout.addWidget(self.canvas, 1)
+        # Keep labels readable even when a laptop screen cannot fit the full plot grid.
+        self.canvas.setMinimumSize(760, 560)
+        self.plot_scroll = QScrollArea()
+        self.plot_scroll.setWidgetResizable(True)
+        self.plot_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.plot_scroll.setWidget(self.canvas)
+        layout.addWidget(self.plot_scroll, 1)
         self.status = QLabel(
             'Load an AERO-F .exo file to browse pressure, velocity, and Mach fields.')
         self.status.setWordWrap(True)
@@ -129,6 +142,7 @@ class AeroResultsWidget(QWidget):
         self.frame_slider.setEnabled(len(fields['times']) > 1)
         self.play_button.setEnabled(len(fields['times']) > 1)
         self.filename.setText(Path(path).name)
+        self.filename.setToolTip(str(path))
         self.forces = None
         selected_force_path = force_path or associated_force_history(path)
         force_status = 'Load a LiftandDrag.out file to show forces.' if selected_force_path is None else ''
@@ -195,18 +209,22 @@ class AeroResultsWidget(QWidget):
             values = fields[name][self.frame]
             contour = axes.tricontourf(
                 self.triangulation, values, levels=self.field_levels[name], cmap=cmap)
-            self.figure.colorbar(contour, ax=axes, label=colorbar_label, pad=0.02)
-            axes.set_title(title)
+            colorbar = self.figure.colorbar(contour, ax=axes, pad=0.03,
+                                           ticks=MaxNLocator(nbins=5))
+            colorbar.set_label(colorbar_label, fontsize=9)
+            colorbar.ax.tick_params(labelsize=8)
+            axes.set_title(title, fontsize=11)
             axes.set_aspect('equal', adjustable='box')
             axes.set_xlim(*self.plot_bounds[0])
             axes.set_ylim(*self.plot_bounds[1])
-            axes.set_xlabel('x (m)')
-            axes.set_ylabel('y (m)')
-            axes.tick_params(labelsize=7)
-        force_axes.set_title('Lift and drag vs time')
+            axes.set_xlabel('x (m)', fontsize=9)
+            axes.set_ylabel('y (m)', fontsize=9)
+            axes.tick_params(labelsize=8)
+        force_axes.set_title('Lift and drag vs time', fontsize=11)
         self.force_axes = force_axes
-        force_axes.set_xlabel('Time (s)')
-        force_axes.set_ylabel('Force (N)')
+        force_axes.set_xlabel('Time (s)', fontsize=9)
+        force_axes.set_ylabel('Force (N)', fontsize=9)
+        force_axes.tick_params(labelsize=8)
         force_axes.grid(True, color='#e8edf4', linewidth=0.8)
         if self.forces is not None:
             force_axes.plot(self.forces['time'], self.forces['lift'], color='#2563eb',
@@ -221,5 +239,25 @@ class AeroResultsWidget(QWidget):
             force_axes.text(0.5, 0.5, 'Load LiftandDrag.out to plot forces.',
                             ha='center', va='center', transform=force_axes.transAxes)
         self.frame_label.setText(f'{self.frame + 1}/{len(fields["times"])} · t={time:g} s')
-        self.figure.tight_layout()
         self.canvas.draw()
+
+
+class AeroResultsWindow(QMainWindow):
+    """A reusable, non-modal results window with room for the full plot grid."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent, Qt.WindowType.Window)
+        self.setWindowTitle('Aerodynamics — 2D Flow Studio')
+        self.setMinimumSize(640, 480)
+        available = (parent.screen() if parent is not None else self.screen()).availableGeometry()
+        self.resize(min(1200, int(available.width() * 0.9)),
+                    min(900, int(available.height() * 0.9)))
+        self.results = AeroResultsWidget(self)
+        self.results.setObjectName('content')
+        self.setCentralWidget(self.results)
+
+    def closeEvent(self, event):
+        # Closing hides the window so loaded results and the selected frame survive reopening.
+        self.results.play_timer.stop()
+        self.results.play_button.setText('Play')
+        super().closeEvent(event)

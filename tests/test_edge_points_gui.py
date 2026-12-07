@@ -139,12 +139,14 @@ class TestGui:
         assert self.window.boundaries == []
         assert not self.window.save_button.isEnabled()
 
-    def test_aerodynamics_tab_loads_pressure_data_and_plots_results(self):
+    def test_aerodynamics_window_loads_fields_and_plots_results(self):
         path = self.folder / 'case.unsteady.exo'
         from tests.test_aero_visualization import write_exodus
         write_exodus(path, scale=40)
         force_path = self.folder / 'LiftandDrag.out'
         force_path.write_text('0 0.0 0 0 1.5 2.5 0\n10 0.1 0 1 1.7 2.8 0\n')
+        self.window.aero_button.click()
+        self.application.processEvents()
         widget = self.window.aero_results
         widget.load_exodus(path, force_path)
         assert widget.fields['pressure'].shape == (2, 4)
@@ -159,6 +161,78 @@ class TestGui:
         assert widget.figure.axes[0].get_xlim() == widget.plot_bounds[0]
         assert 't=0.1 s' in widget.frame_label.text()
         assert 'Loaded 2 field frame(s)' in widget.status.text()
+
+
+class TestAerodynamicsWindow:
+    setup_method = TestGui.setup_method
+    teardown_method = TestGui.teardown_method
+    close_window = TestGui.close_window
+
+    def load_results(self):
+        from tests.test_aero_visualization import write_exodus
+        path = self.folder / ('long_airfoil_name_' * 8 + '.unsteady.exo')
+        write_exodus(path)
+        force_path = self.folder / 'LiftandDrag.out'
+        force_path.write_text('0 0.0 0 0 1.5 2.5 0\n10 0.1 0 1 1.7 2.8 0\n')
+        self.window.aero_results.load_exodus(path, force_path)
+
+    def test_popup_reopens_with_results_and_pauses_when_closed(self):
+        popup = self.window.aero_window
+        assert not popup.isVisible()
+        current_tab = self.window.tabs.currentWidget()
+        self.window.aero_button.click()
+        self.application.processEvents()
+        assert popup.isVisible() and popup.isWindow() and not popup.isModal()
+        assert self.window.isEnabled() and self.window.tabs.currentWidget() is current_tab
+        self.load_results()
+        widget = self.window.aero_results
+        widget.frame_slider.setValue(1)
+        fields = widget.fields
+        widget.toggle_playback()
+        assert widget.play_timer.isActive()
+        popup.close()
+        assert not popup.isVisible()
+        assert not widget.play_timer.isActive() and widget.play_button.text() == 'Play'
+        self.window.aero_button.click()
+        self.application.processEvents()
+        assert self.window.aero_window is popup and popup.isVisible()
+        assert widget.fields is fields and widget.frame == 1
+        self.window.aero_button.click()
+        assert self.window.aero_window is popup
+
+    def test_closing_main_window_closes_popup_and_stops_playback(self):
+        self.window.aero_button.click()
+        self.load_results()
+        self.window.aero_results.toggle_playback()
+        self.window.close()
+        assert not self.window.aero_window.isVisible()
+        assert not self.window.aero_results.play_timer.isActive()
+
+    @pytest.mark.parametrize('size', [(1120, 820), (640, 480)])
+    def test_plot_labels_fit_canvas_at_desktop_and_small_window_sizes(self, size):
+        self.window.aero_window.resize(*size)
+        self.window.aero_button.click()
+        self.application.processEvents()
+        self.load_results()
+        self.application.processEvents()
+        widget = self.window.aero_results
+        widget.canvas.draw()
+        renderer = widget.canvas.get_renderer()
+        bounds = widget.figure.bbox
+        for axes in widget.figure.axes:
+            box = axes.get_tightbbox(renderer)
+            assert box.x0 >= bounds.x0 - 1 and box.x1 <= bounds.x1 + 1
+            assert box.y0 >= bounds.y0 - 1 and box.y1 <= bounds.y1 + 1
+        # Colorbar numbers must remain legible rather than stacking on top of each other.
+        for axes in widget.figure.axes[4:]:
+            lower, upper = axes.get_ylim()
+            boxes = sorted((label.get_window_extent(renderer)
+                            for value, label in zip(axes.get_yticks(), axes.get_yticklabels())
+                            if lower <= value <= upper), key=lambda box: box.y0)
+            assert all(first.y1 < second.y0 for first, second in zip(boxes, boxes[1:]))
+        if size == (640, 480):
+            assert widget.plot_scroll.horizontalScrollBar().maximum() > 0
+            assert widget.plot_scroll.verticalScrollBar().maximum() > 0
 
 
 if __name__ == '__main__':
@@ -263,7 +337,8 @@ class TestRunButton:
                                'simulation': 'unsteady', 'ranks': None,
                                'velocity': 65.63, 'angle_of_attack': 5.0}]
         assert finished == [result] and self.window.simulation is result
-        assert self.window.tabs.currentWidget() is self.window.aero_results
+        assert self.window.aero_window.isVisible()
+        assert self.window.tabs.currentWidget() is self.window.mesh_preview
         assert 'finished' in self.window.status.text() and 'case.exo' in self.window.status.text()
         assert self.window.run_button.text() == 'Run simulation'
         assert self.window.mesh_button.isEnabled() and self.window.slider.isEnabled()

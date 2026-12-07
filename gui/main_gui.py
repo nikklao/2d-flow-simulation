@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
 
 from .edge_points_preview import PreviewWidget
 from .mesh_preview import MeshWidget
-from .aero_results import AeroResultsWidget
+from .aero_results import AeroResultsWindow
 from .aerof_worker import AerofWorker
 from .presets import load_presets, save_presets
 from processing.aerof import choose_ranks
@@ -169,6 +169,10 @@ class EdgePointsApp(QMainWindow):
         title_block.addWidget(subtitle)
         heading.addLayout(title_block)
         heading.addStretch()
+        self.aero_button = QPushButton('Aerodynamics…')
+        self.aero_button.setToolTip('Open pressure, velocity, Mach, and lift/drag plots in a separate window')
+        self.aero_button.clicked.connect(self.show_aerodynamics)
+        heading.addWidget(self.aero_button)
         layout.addLayout(heading)
 
         toolbar_panel = QFrame()
@@ -294,11 +298,11 @@ class EdgePointsApp(QMainWindow):
         layout.addWidget(legend)
         self.preview = PreviewWidget()
         self.mesh_preview = MeshWidget()
-        self.aero_results = AeroResultsWidget()
+        self.aero_window = AeroResultsWindow(self)
+        self.aero_results = self.aero_window.results
         self.tabs = QTabWidget()
         self.tabs.addTab(self.preview, 'Points')
         self.tabs.addTab(self.mesh_preview, 'Mesh')
-        self.tabs.addTab(self.aero_results, 'Aerodynamics')
         self.preset_tab = QWidget()
         preset_layout = QVBoxLayout(self.preset_tab)
         preset_layout.setContentsMargins(20, 20, 20, 20)
@@ -716,10 +720,19 @@ class EdgePointsApp(QMainWindow):
                 self.show_run_stage(stage, 'Downloading solver image' if stage == 0 else label)
                 break
 
+    def show_aerodynamics(self):
+        """Open the results window, reusing its data and bringing it to the front."""
+        if self.aero_window.isMinimized():
+            self.aero_window.showNormal()
+        else:
+            self.aero_window.show()
+        self.aero_window.raise_()
+        self.aero_window.activateWindow()
+
     def simulation_succeeded(self, result):
         self.simulation = result
+        self.show_aerodynamics()
         self.aero_results.load_run(result)
-        self.tabs.setCurrentWidget(self.aero_results)
         self.status.setText(f"AERO-F {result['simulation']} finished ({result['ranks']} MPI ranks). "
                             f"Exodus file: {result['exodus']}")
         self.progress_bar.setValue(self.progress_bar.maximum())
@@ -800,6 +813,7 @@ class EdgePointsApp(QMainWindow):
         if self.cpus_query.state() != QProcess.ProcessState.NotRunning:
             self.cpus_query.kill()
             self.cpus_query.waitForFinished(1000)
+        self.aero_window.close()
         super().closeEvent(event)
 
 
