@@ -8,8 +8,10 @@ builds from `docker/Dockerfile` (see [Flow solver (AERO-F)](#flow-solver-aero-f)
 
 ## Setup
 
+## Setup
+
 The setup scripts create the Python environment and download the AERO-F image in one
-step (Docker Desktop must be installed and running):
+step (Docker Desktop *must* be <u>installed and running</u>):
 
 ```bash
 scripts/setup.sh                                               # Linux or macOS
@@ -19,9 +21,23 @@ scripts/setup.sh                                               # Linux or macOS
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1     # Windows
 ```
 
-Each takes options to do only one part (`--python`/`-Python`, `--docker`/`-Docker`).
-To set up the Python environment by hand instead, use Python 3.12 or newer. From this
-repository's root folder:
+**Note!** The container image is not publicly available, so you will need to provide
+docker with your GitHub credentials to download it from ghcr.io. You can set your
+ghcr.io login for docker by running:
+
+```bash
+docker login ghcr.io                                           # Linux, macOS, & Windows
+```
+When prompted, enter your GitHub username and a **(classic) personal access token with
+*read:packages* access for the password**. You can generate a (classic) personal access
+token by navigating to Settings -> Developer Settings (bottom left) -> Personal access
+tokens -> [Tokens (classic)](https://github.com/settings/tokens) -> Generate new token -> Generate new token (classic) ->
+Selecting *read:packages* -> Generate token. **Use the generated token as the password**
+for the above command.
+
+Each setup script takes options to do only one part (`--python`/`-Python`,
+`--docker`/`-Docker`). To set up the Python environment by hand instead, use Python 3.12
+or newer. From this repository's root folder:
 
 ```bash
 python3.12 -m venv .venv
@@ -117,12 +133,7 @@ command-line options.
 
 Exports are `points.csv`, `summary.json`, `annotated.png`, and `mask.png`.
 CSV columns are `outline_id,point_id,x,y`. Point 0 is the trailing edge, the outline's
-rightmost point (the flow runs from left to right).
-Coordinates use original image pixels: origin at top left, x right, y down.
-The closing point is not repeated. Command-line runs replace files in the chosen
-output folder. The `.top` mesh is built from the largest outline and represents a
-one-layer tetrahedral mesh around the body; it is intended for the project's AERO-F
-workflow, not as a substitute for running a CFD solver.
+rightmost point (**the flow runs from left to right**).
 
 ## Use from Python
 
@@ -155,11 +166,10 @@ python -m tests.test_airfoils --save-examples
 
 ## Flow solver (AERO-F)
 
-AERO-F (Farhat Research Group, Stanford; public domain) and its tools run in a Linux
-container, so the same build works on Windows, macOS and Linux. On every push to `main`
-that changes `docker/`, GitHub Actions (`.github/workflows/aero-f-image.yml`) compiles
-the image and publishes it as `ghcr.io/nikklao/2d-flow-simulation/aero-f`. The setup
-scripts download it; nobody has to compile AERO-F locally.
+AERO-F (written and maintained by the Farhat Research Group at Stanford) and its dependencies
+run in a Linux container, so the build works on Windows, macOS and Linux. GitHub automatically
+compiles the image and publishes it as `ghcr.io/nikklao/2d-flow-simulation/aero-f`, and the
+setup scripts download it.
 
 Open a shell in the container from anywhere inside the repository:
 
@@ -170,52 +180,48 @@ scripts/aerof.sh                                               # Linux or macOS
 powershell -ExecutionPolicy Bypass -File scripts\aerof.ps1     # Windows
 ```
 
-The repository is mounted at `/work`, and the shell starts in the folder you ran the
-script from. A command can be given directly, e.g. `scripts/aerof.sh bash run.sh`.
+In the docker container, the repository is located in `/work`. AERO-F (and any bash commands)
+can be run directly in the container, e.g. `scripts/aerof.sh bash run.sh`, if wanted.
 Inside, `source ~/frg/aero_env.sh` (done automatically in interactive shells) defines
 `$AEROF` (the solver), `$SOWER`, `$PARTNMESH`, `$XP2EXO`, `$GMSH2TOP` and `$CD2TET`;
 run the solver with `mpirun -np 4 "$AEROF" FluidFile`. Use at most as many MPI ranks as
-the computer has CPU cores, and give Docker Desktop enough memory (Settings > Resources).
+the computer has physical (not hyperthreaded) CPU cores, and give Docker Desktop enough
+memory (Settings -> Resources in the app).
 
 Notes:
 
-- The image contains only the compiled programs (no Python); run the meshing code on
-  the host as above, then AERO-F in the container.
-- Results depend on the build in the last digits (compiler flags, CPU), and unsteady
-  flows can amplify that. Everyone should use the published image for comparable runs.
-- `docker/Dockerfile` pins the AERO-F commit (`AEROF_REF`). To update the solver, change
-  that line and push; the workflow publishes the new image. Each image is also tagged
-  with the commit it was built from (`:sha-<commit>`), so older versions stay available.
-- If the repository is private, collaborators need `docker login ghcr.io` with a GitHub
-  token that has `read:packages`.
-- To compile the image yourself instead: `scripts/setup.sh --build` (10 to 40 minutes;
-  give Docker at least 8 GB of memory).
+- The image contains only the compiled programs (no Python), so run the meshing code on
+  the host as above, then AERO-F in the docker container.
+- To compile the image locally instead of downloading the package from ghcr.io:
+  `scripts/setup.sh --build` (takes ~30 minutes, give Docker at least 8 GB of memory).
 
-### Running AERO-F on a mesh
+### Running AERO-F on a mesh from the command line
 
-Add `--aerof` to a command-line run: the outline is meshed, AERO-F runs on the mesh in the
-container (Docker must be running; the image is downloaded the first time), and the
-results are merged into an Exodus file for ParaView:
+Add `--aerof` to a command-line main.py call: the outline is meshed, AERO-F runs on the mesh
+in the container (Docker must be running and the image is downloaded if needed), and the
+results are merged into an Exodus (.exo) file in data/ (which can be visualized using the
+aerodynamics tab or the open-source program [ParaView](https://www.paraview.org/):
 
 ```bash
-python app/main.py examples/cow1.jpg --count 120 --aerof                          # pitching
+python app/main.py examples/cow1.jpg --count 120 --aerof                          # defaults to unsteady
 python app/main.py examples/cow1.jpg --count 120 --aerof --simulation steady
 ```
 
 There are three simulations, each with its own deck in `aerof/` (Euler, Mach 0.4, 5°
-incidence, from the FRG short course):
+incidence, based on the example cases given by the FRG):
 
-- `steady`: the steady state (the course's Case1), up to 1000 iterations or until the
-  relative residual has dropped by 1e-8. Its residual history is `results.steady/Residual.out`.
+- `steady`: the flow's steady state, up to 500 iterations or until the relative residual has dropped
+   below 1e-6. Its residual history is stored in `results.steady/Residual.out`.
 - `unsteady`: time-accurate flow past the fixed body for 0.2 s, starting from uniform flow.
-- `pitching`: the body pitches ±10° at 5 Hz about its quarter chord for 0.2 s (Case3),
-  starting from the steady solution. Asking for `pitching` therefore runs `steady` first.
+- `pitching`: the body pitches ±10° at 5 Hz about its quarter chord for 0.2 s,
+  **starting from the steady solution**. Thus, pitching runs start with a steady run first
+  (run in serial, automatically).
 
 To run AERO-F again on an existing mesh, without extracting points and meshing again:
 
 ```bash
-python -m processing.aerof data/cow1/cow1.top                          # pitching (steady first)
-python -m processing.aerof data/cow1/cow1.top --simulation unsteady
+python -m processing.aerof data/cow1/cow1.top                          # defaults to unsteady
+python -m processing.aerof data/cow1/cow1.top --simulation pitching
 python -m processing.aerof data/cow1/cow1.top --case cow1.dt2ms        # another case, same mesh
 ```
 
