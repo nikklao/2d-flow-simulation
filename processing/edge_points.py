@@ -26,23 +26,24 @@ def trailing_edge_index(vertices):
     smallest_distance = math.inf
     for index in range(len(vertices)):
         x, y = vertices[index]
+
         if x == rightmost:
             distance = abs(y - midpoint)
+
             if distance < smallest_distance:
                 smallest_distance = distance
                 tip_index = index
+
     return tip_index
 
 
 def validate_sampling(spacing, count):
     """Check the shared point spacing and count options."""
-    if spacing <= 0 or not math.isfinite(spacing):
+
+    if spacing <= 0:
         raise ValueError('Spacing must be a finite positive number.')
-    if count is not None:
-        if isinstance(count, (bool, np.bool_)):
-            raise ValueError('Point count must be an integer of at least 3.')
-        if not isinstance(count, (int, np.integer)) or count < 3:
-            raise ValueError('Point count must be an integer of at least 3.')
+    if count is not None and count < 3:
+        raise ValueError('Point count must be an integer of at least 3.')
 
 
 def sample_contour(contour, spacing=10.0, count=None):
@@ -52,6 +53,7 @@ def sample_contour(contour, spacing=10.0, count=None):
     vertices = contour.reshape(-1, 2).astype(float).tolist()
     if len(vertices) == 0:
         raise ValueError('The outline is empty.')
+    
     for x, y in vertices:
         if not math.isfinite(x) or not math.isfinite(y):
             raise ValueError('Outline coordinates must be finite numbers.')
@@ -65,6 +67,8 @@ def sample_contour(contour, spacing=10.0, count=None):
     segment_changes = []
     segment_lengths = []
     perimeter = 0.0
+
+    #distance formula for a contour segment: sqrt((x2 - x1)^2 + (y2 - y1)^2)
     for index in range(len(vertices)):
         start_x, start_y = closed_outline[index]
         end_x, end_y = closed_outline[index + 1]
@@ -87,138 +91,156 @@ def sample_contour(contour, spacing=10.0, count=None):
     points = []
     current_segment = 0
     segment_start = 0.0
+
     for point_id in range(point_count):
         target_distance = point_id * perimeter / point_count
         while (current_segment < len(segment_lengths) - 1
                and target_distance >= segment_start + segment_lengths[current_segment]):
             segment_start += segment_lengths[current_segment]
             current_segment += 1
+
         fraction = (target_distance - segment_start) / segment_lengths[current_segment]
         start_x, start_y = segment_starts[current_segment]
         dx, dy = segment_changes[current_segment]
+
         x = start_x + fraction * dx
         y = start_y + fraction * dy
         points.append([x, y])
 
-    # Keep a NumPy array as the return format for the GUI and teammates' code.
+    # NumPy array as the return format for the GUI and teammates' code.
     return np.array(points), perimeter
 
 
-def extract_points(image, foreground='auto', threshold=None, min_area=25,
-                   include_holes=False, spacing=10.0, count=None):
-    """Return a mask and boundaries from an 8-bit BGR image array.
-
-    Use load_image() first for files, grayscale images, or transparent images.
-    This function does not open windows or save files. A blank image returns
-    an empty boundaries list. Each boundary has points, perimeter, and area.
+def extract_points(image, foreground='auto', threshold=None, min_area=25, include_holes=False, spacing=10.0, count=None):
     """
-    if not isinstance(image, np.ndarray):
-        raise ValueError('Image must be a NumPy array; use load_image() for a file path.')
-    if image.dtype != np.uint8 or image.ndim != 3 or image.shape[2] != 3:
-        raise ValueError('Image must be an 8-bit BGR array with three color channels.')
-    if image.shape[0] == 0 or image.shape[1] == 0:
-        raise ValueError('Image must not be empty.')
+    Find the outlines of objects in an image and sample points along them.
+    """
+
+    if not isinstance(image, np.ndarray) or image.ndim != 3:
+        raise ValueError("Image must be a color image.")
+    if image.dtype != np.uint8 or image.shape[2] != 3:
+        raise ValueError("Image must have three 8-bit color channels.")
+    
     validate_sampling(spacing, count)
-    if foreground not in ('auto', 'dark', 'light'):
-        raise ValueError('Foreground must be auto, dark, or light.')
-    if threshold is not None:
-        if not isinstance(threshold, (int, np.integer)):
-            raise ValueError('Threshold must be an integer from 0 to 255.')
-        if threshold < 0 or threshold > 255:
-            raise ValueError('Threshold must be an integer from 0 to 255.')
-    if min_area < 0 or not math.isfinite(min_area):
-        raise ValueError('Minimum area must be finite and nonnegative.')
+    # Convert the image to grayscale.
     gray_image = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    # Otsu's method chooses a brightness cutoff automatically.
+
+   # Use automatic thresholding unless a threshold was provided.
     if threshold is None:
-        # OpenCV uses | to combine binary output with automatic thresholding.
-        threshold_method = cv2.THRESH_BINARY | cv2.THRESH_OTSU
-        brightness_cutoff = 0
+        _, mask = cv2.threshold(
+            gray_image, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU
+        )
     else:
-        threshold_method = cv2.THRESH_BINARY
-        brightness_cutoff = threshold
-    _, mask = cv2.threshold(gray_image, brightness_cutoff, 255, threshold_method)
+        _, mask = cv2.threshold(
+            gray_image, threshold, 255, cv2.THRESH_BINARY
+        )
+
+    # Determine whether the object is darker than the background.
     if foreground == 'auto':
-        border_pixels = np.concatenate([mask[0], mask[-1], mask[:, 0], mask[:, -1]])
+        border_pixels = np.concatenate(
+            [mask[0], mask[-1], mask[:, 0], mask[:, -1]]
+        )
         dark_object = np.count_nonzero(border_pixels) >= len(border_pixels) / 2
     else:
         dark_object = foreground == 'dark'
+
+    # Invert the mask if the object is dark.
     if dark_object:
         mask = cv2.bitwise_not(mask)
+
+    # Choose whether to include internal holes.
     if include_holes:
         contour_mode = cv2.RETR_TREE
     else:
         contour_mode = cv2.RETR_EXTERNAL
-    contours, _ = cv2.findContours(mask, contour_mode, cv2.CHAIN_APPROX_NONE)
+
+    # Find contours using OpenCV.
+    contours, _ = cv2.findContours(
+        mask, contour_mode, cv2.CHAIN_APPROX_NONE
+    )
+
+    # Remove small contours.
     large_contours = []
     for contour in contours:
-        if abs(cv2.contourArea(contour)) >= min_area:
+        if cv2.contourArea(contour) >= min_area:
             large_contours.append(contour)
 
-    # Process the largest outline first.
+    # Process the largest contours first.
     large_contours.sort(key=cv2.contourArea, reverse=True)
+
+    # Sample points along each contour.
     boundaries = []
     for contour in large_contours:
         points, perimeter = sample_contour(contour, spacing, count)
-        boundaries.append({'points': points, 'perimeter': perimeter,
-                           'area': abs(float(cv2.contourArea(contour)))})
+
+        boundaries.append({
+            'points': points,
+            'perimeter': perimeter,
+            'area': float(cv2.contourArea(contour))
+        })
+
     return mask, boundaries
 
 
 def load_image(image_path):
-    """Read an 8-bit image as BGR, compositing transparency onto white."""
-    image_data = cv2.imread(str(image_path), cv2.IMREAD_UNCHANGED)
-    if image_data is None:
-        raise ValueError(f'Cannot read image: {image_path}')
-    if image_data.dtype != np.uint8:
-        raise ValueError('Please use an 8-bit PNG or JPEG image.')
-    if image_data.ndim == 2:
-        return cv2.cvtColor(image_data, cv2.COLOR_GRAY2BGR)
-    if image_data.shape[2] == 4:
-        # Separate the color and transparency channels of a transparent PNG.
-        blue, green, red, opacity = cv2.split(image_data)
-        opacity = opacity.astype(float) / 255
-        colors_on_white = []
-        for color in (blue, green, red):
-            # Array arithmetic applies this blend to every pixel in the channel.
-            blended_color = color * opacity + 255 * (1 - opacity)
-            colors_on_white.append(blended_color.astype(np.uint8))
-        return cv2.merge(colors_on_white)
-    return image_data
+    """Load an image and convert it to a 3-channel BGR image."""
+
+    # Read the image using OpenCV.
+    image = cv2.imread(str(image_path), cv2.IMREAD_UNCHANGED)
+
+    if image is None:
+        raise ValueError("Could not load image.")
+
+    if image.dtype != np.uint8:
+        raise ValueError("Image must be 8-bit.")
+
+    # Convert grayscale images to color.
+    if len(image.shape) == 2:
+        image = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
+
+    # Replace transparent backgrounds with white.
+    elif image.shape[2] == 4:
+        color = image[:, :, :3]
+        alpha = image[:, :, 3:4] / 255.0
+        image = (color * alpha + 255 * (1 - alpha)).astype(np.uint8)
+
+    return image
 
 
 def main(image_path, count=None, output='output', spacing=10.0,
          foreground='auto', threshold=None, min_area=25, include_holes=False):
-    """Load an image and return its points, mask, summary, and output folder.
-
-    count is the number of points per outline. If omitted, spacing is used.
-    Point 0 is the trailing edge, the rightmost point: the flow runs from left to right, so mirror images whose
-    trailing edge points left. Set output=None to skip saving files.
-    Example: result = main('airfoil.png', count=100, output=None)
-    The largest outline is result['boundaries'][0]['points'], an (N, 2) array.
-    """
+    """    Process an image, extract boundary points, and optionally save results.
+"""
     image_path = Path(image_path)
     image = load_image(image_path)
     mask, boundaries = extract_points(
         image, foreground=foreground, threshold=threshold, min_area=min_area,
         include_holes=include_holes, spacing=spacing, count=count)
+    
     if not boundaries:
         raise ValueError('No outlines found. Try foreground="dark"/"light" or a different threshold.')
     summary = make_summary(image_path, image, boundaries)
+
     if output is not None:
         output = Path(output)
         save_results(image, mask, boundaries, summary, output)
     return {'boundaries': boundaries, 'mask': mask, 'summary': summary, 'output': output}
 
 
+
 def make_summary(image_path, image, boundaries):
-    """Describe extracted points in the original image's pixel coordinates."""
+    """Create a summary of the extracted boundary points."""
+
     outlines = []
     total_points = 0
+
+    # Go through each detected outline.
     for outline_id, boundary in enumerate(boundaries):
         points = boundary['points']
         total_points += len(points)
         first_point = points[0]
+
+        # Store information about each outline.
         outline = {
             'outline_id': outline_id,
             'point_count': len(points),
@@ -232,35 +254,52 @@ def make_summary(image_path, image, boundaries):
         }
         outlines.append(outline)
 
+    # Return the image information and all detected outlines.
     return {
         'image': str(image_path),
         'width': image.shape[1],
         'height': image.shape[0],
         'coordinate_system': 'pixels; origin top-left; x right; y down',
         'total_points': total_points,
-        'trailing_edge_direction': 'right',   # always the rightmost point
+        'trailing_edge_direction': 'right',
         'outlines': outlines,
     }
 
 
+
+
 def save_results(image, mask, boundaries, summary, output):
-    """Export an existing extraction, including the GUI's current preview."""
+    """Save the extracted points, summary, and images."""
+
+    # Create the output folder if it does not exist.
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
+
+    # Copy the image so we can mark the sampled points.
     marked_image = image.copy()
+
+    # Save the point coordinates to a CSV file.
     with (output / 'points.csv').open('w', newline='') as csv_file:
         csv_writer = csv.writer(csv_file)
         csv_writer.writerow(['outline_id', 'point_id', 'x', 'y'])
+
         for outline_id, boundary in enumerate(boundaries):
             for point_id, (x, y) in enumerate(boundary['points']):
                 csv_writer.writerow([outline_id, point_id, round(x, 4), round(y, 4)])
+
+                # Draw each sampled point in red on the image.
                 cv2.circle(marked_image, (round(x), round(y)), 2, (0, 0, 255), -1)
+
+    # Save the summary information as JSON.
     with (output / 'summary.json').open('w') as summary_file:
         json.dump(summary, summary_file, indent=2)
         summary_file.write('\n')
+
+    # Save the annotated image and binary mask.
     for name, saved_image in [('annotated.png', marked_image), ('mask.png', mask)]:
         if not cv2.imwrite(str(output / name), saved_image):
             raise OSError(f'Could not save {name}')
+
 
 
 def cli(argv=None):
