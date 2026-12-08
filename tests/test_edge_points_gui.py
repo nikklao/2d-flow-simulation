@@ -200,6 +200,28 @@ class TestAerodynamicsWindow:
         self.window.aero_button.click()
         assert self.window.aero_window is popup
 
+    def test_angle_of_attack_readout_follows_the_displayed_frame(self):
+        from tests.test_aero_visualization import write_exodus
+        widget = self.window.aero_results
+        assert widget.angle_label.text() == 'Angle of attack: —'
+        case = self.folder / 'case'
+        for simulation in ('unsteady', 'pitching'):
+            (case / f'postpro.{simulation}').mkdir(parents=True)
+            (case / f'FluidFile.{simulation}').write_text('under Inlet {\n  Beta = 5.0;\n}\n')
+        fixed = case / 'postpro.unsteady' / 'case.unsteady.exo'
+        write_exodus(fixed)
+        widget.load_exodus(fixed)
+        assert widget.angle_label.text() == 'Angle of attack: 5.00°'
+        # Pitching: in the second frame the body has turned 9.15° counter-clockwise, which lowers its nose.
+        pitching = case / 'postpro.pitching' / 'case.pitching.exo'
+        write_exodus(pitching, rotation=[0, 9.15])
+        widget.load_exodus(pitching)
+        assert widget.angle_label.text() == 'Angle of attack: 5.00° (inflow 5.00°, pitch +0.00°)'
+        widget.frame_slider.setValue(1)
+        assert widget.angle_label.text() == 'Angle of attack: -4.15° (inflow 5.00°, pitch -9.15°)'
+        self.load_results()   # an .exo file that is not in its case folder
+        assert 'unknown' in widget.angle_label.text()
+
     def test_closing_main_window_closes_popup_and_stops_playback(self):
         self.window.aero_button.click()
         self.load_results()

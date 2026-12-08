@@ -154,8 +154,31 @@ def _read_velocity(fields, node_count):
     raise ValueError('Exodus file is missing the velocity nodal field or its x/y components.')
 
 
+def _read_rotation(fields, coordinates):
+    """Return the mesh's rotation in the x-y plane at each frame, in degrees counter-clockwise, or None if the file
+    has no Displacement field (the body does not move).
+
+    It is the rigid rotation that best fits the nodes' displacements. The pitching deck turns the whole mesh with the
+    body (Forced > Pitching > Domain = Volume), so this is the body's rotation. Measuring it avoids repeating AERO-F's
+    pitching law, which is not a plain sine: the amplitude grows in at the start, so the first swing of a 10 degree
+    pitch peaks near 9.4 degrees.
+    """
+    if not any(name.startswith('displacement') for name in fields):
+        return None
+    dx = _read_field(fields, ('displacementx', 'displacement_x'), len(coordinates))
+    dy = _read_field(fields, ('displacementy', 'displacement_y'), len(coordinates))
+    start = coordinates - coordinates.mean(axis=0)
+    moved = start + np.stack((dx, dy), axis=-1)             # frames x nodes x 2
+    moved -= moved.mean(axis=1, keepdims=True)
+    # Least-squares rotation between two centred point sets: atan2(sum of cross products, sum of dot products).
+    cross = (start[:, 0] * moved[..., 1] - start[:, 1] * moved[..., 0]).sum(axis=1)
+    dot = (start * moved).sum(axis=(1, 2))
+    return np.degrees(np.arctan2(cross, dot))
+
+
 def load_exodus_fields(path):
-    """Load pressure, velocity magnitude, Mach, coordinates, triangles, and times."""
+    """Load pressure, velocity magnitude, Mach, coordinates, triangles, times, and the mesh's rotation at each
+    frame ('rotation', in degrees counter-clockwise; zero for a body that does not move)."""
     path = Path(path)
     try:
         with netcdf_file(path, mode='r', mmap=False) as dataset:
@@ -166,6 +189,7 @@ def load_exodus_fields(path):
             pressure = _read_field(fields, ('pressure',), len(raw_coordinates))
             velocity = _read_velocity(fields, len(raw_coordinates))
             mach = _read_field(fields, ('mach',), len(raw_coordinates))
+            rotation = _read_rotation(fields, raw_coordinates)
             pressure = _collapse_field(pressure, node_map, len(coordinates))
             velocity = _collapse_field(velocity, node_map, len(coordinates))
             mach = _collapse_field(mach, node_map, len(coordinates))
@@ -175,7 +199,9 @@ def load_exodus_fields(path):
     except (KeyError, OSError, TypeError, ValueError) as error:
         raise ValueError(f'Could not read AERO-F Exodus file {path}: {error}') from error
 
-    frame_count = min(len(times), len(pressure), len(velocity), len(mach))
+    if rotation is None:
+        rotation = np.zeros(len(pressure))
+    frame_count = min(len(times), len(pressure), len(velocity), len(mach), len(rotation))
     if frame_count == 0:
         raise ValueError('Exodus file does not contain any field frames.')
     for name, values in (('pressure', pressure), ('velocity', velocity), ('Mach', mach)):
@@ -183,6 +209,8 @@ def load_exodus_fields(path):
             raise ValueError(f'Exodus {name} field has invalid nodal values.')
     if not np.isfinite(times[:frame_count]).all():
         raise ValueError('Exodus file contains invalid frame times.')
+    if not np.isfinite(rotation[:frame_count]).all():
+        raise ValueError('Exodus displacement field has invalid nodal values.')
     return {
         'coordinates': coordinates,
         'triangles': triangles,
@@ -190,6 +218,7 @@ def load_exodus_fields(path):
         'pressure': pressure[:frame_count],
         'velocity': velocity[:frame_count],
         'mach': mach[:frame_count],
+        'rotation': rotation[:frame_count],
     }
 
 
@@ -228,3 +257,31 @@ def associated_force_history(exodus_path):
     simulation = postpro_name.removeprefix('postpro.')
     candidate = exodus_path.parent.parent / f'results.{simulation}' / 'LiftandDrag.out'
     return candidate if candidate.is_file() else None
+
+
+def associated_deck(exodus_path):
+    """Find the AERO-F deck (FluidFile.<simulation>) of a standard postpro.<simulation> Exodus file."""
+    exodus_path = Path(exodus_path)
+    postpro_name = exodus_path.parent.name
+    if not postpro_name.startswith('postpro.'):
+        return None
+    candidate = exodus_path.parent.parent / f'FluidFile.{postpro_name.removeprefix("postpro.")}'
+    return candidate if candidate.is_file() else None
+
+
+def load_inflow_angle(path):
+    """Read the inflow angle in the mesh's x-y plane, in degrees, from an AERO-F deck: Beta in its Inlet block, where
+    processing/aerof.py writes the angle of attack chosen for the run."""
+    angle = None
+    in_inlet = False
+    for line in Path(path).read_text().splitlines():
+        code = line.split('//', 1)[0].strip()               # without a trailing comment
+        if code == 'under Inlet {':
+            in_inlet = True
+        elif in_inlet and code == '}':
+            break
+        elif in_inlet and code.split('=', 1)[0].strip() == 'Beta':
+            angle = float(code.split('=', 1)[1].rstrip('; '))
+    if angle is None or not np.isfinite(angle):
+        raise ValueError(f'{path} does not give the inflow angle (Beta under Inlet).')
+    return angle

@@ -12,8 +12,13 @@ from PySide6.QtWidgets import (
 )
 
 from processing.aero_visualization import (
-    associated_force_history, load_exodus_fields, load_force_history,
+    associated_deck, associated_force_history, load_exodus_fields, load_force_history, load_inflow_angle,
 )
+
+
+def degrees_text(angle, sign=''):
+    """Format an angle for the readout, e.g. 5.00° (sign='+' also marks positive angles: +5.00°)."""
+    return f'{round(angle, 2) + 0.0:{sign}.2f}°'   # + 0.0: no minus sign on an angle that rounds to zero
 
 
 class AeroResultsWidget(QWidget):
@@ -23,6 +28,7 @@ class AeroResultsWidget(QWidget):
         super().__init__(parent)
         self.fields = None
         self.forces = None
+        self.inflow_angle = None   # degrees, from the deck next to the loaded results; None if it was not found
         self.triangulation = None
         self.field_levels = None
         self.plot_bounds = None
@@ -80,6 +86,14 @@ class AeroResultsWidget(QWidget):
         self.status.setWordWrap(True)
         self.status.setObjectName('mutedLabel')
         layout.addWidget(self.status)
+        self.angle_label = QLabel()
+        self.angle_label.setObjectName('metricCard')
+        self.angle_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.angle_label.setToolTip(
+            "Angle between the incoming flow and the body in the displayed frame: the run's inflow angle (Beta in "
+            "the case's FluidFile), plus the body's nose-up pitch in a pitching run.")
+        layout.addWidget(self.angle_label, 0, Qt.AlignmentFlag.AlignLeft)
+        self.show_angle_of_attack()
 
         self.play_timer = QTimer(self)
         self.play_timer.setInterval(250)
@@ -143,6 +157,11 @@ class AeroResultsWidget(QWidget):
         self.play_button.setEnabled(len(fields['times']) > 1)
         self.filename.setText(Path(path).name)
         self.filename.setToolTip(str(path))
+        deck = associated_deck(path)
+        try:
+            self.inflow_angle = None if deck is None else load_inflow_angle(deck)
+        except (OSError, ValueError):
+            self.inflow_angle = None
         self.forces = None
         selected_force_path = force_path or associated_force_history(path)
         force_status = 'Load a LiftandDrag.out file to show forces.' if selected_force_path is None else ''
@@ -172,6 +191,20 @@ class AeroResultsWidget(QWidget):
             return
         self.frame = int(frame)
         self._draw_frame()
+
+    def show_angle_of_attack(self):
+        """Update the readout for the displayed frame."""
+        if self.fields is None:
+            text = '—'
+        elif self.inflow_angle is None:
+            text = "unknown (the results are not next to their case's FluidFile)"
+        else:
+            # The flow runs left to right, so a counter-clockwise rotation of the body lowers its nose.
+            pitch = -self.fields['rotation'][self.frame]
+            text = degrees_text(self.inflow_angle + pitch)
+            if self.fields['rotation'].any():   # a pitching run
+                text += f' (inflow {degrees_text(self.inflow_angle)}, pitch {degrees_text(pitch, "+")})'
+        self.angle_label.setText(f'Angle of attack: {text}')
 
     def advance_frame(self):
         if self.fields is not None:
@@ -239,6 +272,7 @@ class AeroResultsWidget(QWidget):
             force_axes.text(0.5, 0.5, 'Load LiftandDrag.out to plot forces.',
                             ha='center', va='center', transform=force_axes.transAxes)
         self.frame_label.setText(f'{self.frame + 1}/{len(fields["times"])} · t={time:g} s')
+        self.show_angle_of_attack()
         self.canvas.draw()
 
 
