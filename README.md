@@ -1,12 +1,10 @@
-# Airfoil edge points
+# 2D flow
 
 Open a filled silhouette, preview evenly spaced points along its outline, export
 coordinates and images, and generate a mesh for a 2D flow simulation with AERO-F. 
 Its Aerodynamics window displays AERO-F field plots and lift/drag coefficent histories.
 The flow solver is not compiled here: it is provided as a container image that GitHub
 builds from `docker/Dockerfile` (see [Flow solver (AERO-F)](#flow-solver-aero-f)).
-
-## Setup
 
 ## Setup
 
@@ -296,7 +294,7 @@ the focus of this project was not purely the physical accuracy of the solutions.
 of keeping the run time low, the [Euler equations](https://en.wikipedia.org/wiki/Euler_equations_(fluid_dynamics)), a more general set of governing equations, are
 used in place of the Navier-Stokes equations. The consequence of this assumption is that the
 simulated flow is *inviscid*, meaning the effect of viscosity (~2e-5 Pa*s for air) is not modeled
-in these flows. Other effects such as the compressibility of air *are* simulated. The results of
+in these flows. Other effects such as the compressibility of air *are* simulated. The result of
 this, in addition to quicker solutions, is that the lift (coefficient) is slightly higher, and the
 drag much lower ([paradoxically](https://en.wikipedia.org/wiki/D%27Alembert%27s_paradox) zero for a steady, incompressible flow). Despite this, the
 (*somewhat*) quick simulations are still a good qualitative illustration of aerodynamic performance
