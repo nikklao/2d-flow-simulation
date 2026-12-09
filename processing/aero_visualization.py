@@ -33,6 +33,14 @@ def _read_coordinates(variables):
     return np.column_stack((x, y))
 
 
+def _read_span(variables):
+    """Return the mesh's thickness in z. (processing/mesh.py extrudes one layer of elements
+    from z = 0, so every node is at z = 0 or at z = thickness)"""
+    if 'coordz' not in variables:
+        return None
+    return float(np.ptp(np.asarray(variables['coordz'][:], dtype=float))) or None
+
+
 def _collapse_projected_nodes(coordinates):
     unique, first, inverse = np.unique(coordinates, axis=0, return_index=True, return_inverse=True)
     if len(unique) == len(coordinates):
@@ -177,13 +185,15 @@ def _read_rotation(fields, coordinates):
 
 
 def load_exodus_fields(path):
-    """Load pressure, velocity magnitude, Mach, coordinates, triangles, times, and the mesh's rotation at each
-    frame ('rotation', in degrees counter-clockwise; zero for a body that does not move)."""
+    """Load pressure, velocity magnitude, Mach, coordinates, triangles, times, the mesh's rotation at each
+    frame ('rotation', in degrees counter-clockwise; zero for a body that does not move) and the mesh's thickness
+    in z ('span', None for a flat mesh)."""
     path = Path(path)
     try:
         with netcdf_file(path, mode='r', mmap=False) as dataset:
             variables = dataset.variables
             raw_coordinates = _read_coordinates(variables)
+            span = _read_span(variables)
             coordinates, node_map = _collapse_projected_nodes(raw_coordinates)
             fields = _field_variables(variables)
             pressure = _read_field(fields, ('pressure',), len(raw_coordinates))
@@ -219,6 +229,7 @@ def load_exodus_fields(path):
         'velocity': velocity[:frame_count],
         'mach': mach[:frame_count],
         'rotation': rotation[:frame_count],
+        'span': span,
     }
 
 
@@ -269,19 +280,34 @@ def associated_deck(exodus_path):
     return candidate if candidate.is_file() else None
 
 
-def load_inflow_angle(path):
-    """Read the inflow angle in the mesh's x-y plane, in degrees, from an AERO-F deck: Beta in its Inlet block, where
-    processing/aerof.py writes the angle of attack chosen for the run."""
-    angle = None
+def load_inlet_value(path, name):
+    """Read a number from the Inlet block of an AERO-F deck, e.g. its Density; return None if the block does not set it."""
+    value = None
     in_inlet = False
     for line in Path(path).read_text().splitlines():
         code = line.split('//', 1)[0].strip()               # without a trailing comment
         if code == 'under Inlet {':
             in_inlet = True
-        elif in_inlet and code == '}':
+        elif in_inlet and code == '}':                      # end of block
             break
-        elif in_inlet and code.split('=', 1)[0].strip() == 'Beta':
-            angle = float(code.split('=', 1)[1].rstrip('; '))
+        elif in_inlet and code.split('=', 1)[0].strip() == name:
+            value = float(code.split('=', 1)[1].rstrip('; '))
+    return value
+
+
+def load_inflow_angle(path):
+    """Read the inflow angle in the mesh's x-y plane, in degrees, from an AERO-F deck: Beta in its Inlet block, where
+    processing/aerof.py writes the angle of attack chosen for the run."""
+    angle = load_inlet_value(path, 'Beta')
     if angle is None or not np.isfinite(angle):
         raise ValueError(f'{path} does not give the inflow angle (Beta under Inlet).')
     return angle
+
+
+def load_dynamic_pressure(path):
+    """Read the inflow's dynamic pressure, typically defined as 0.5 * Density * Velocity^22 
+    [Pa] from the Inlet block of the AERO-F deck."""
+    density, velocity = load_inlet_value(path, 'Density'), load_inlet_value(path, 'Velocity')
+    if density is None or velocity is None:
+        return None
+    return 0.5 * density * velocity ** 2

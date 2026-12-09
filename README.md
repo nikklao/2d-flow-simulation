@@ -2,7 +2,7 @@
 
 Open a filled silhouette, preview evenly spaced points along its outline, export
 coordinates and images, and generate a mesh for a 2D flow simulation with AERO-F. 
-Its Aerodynamics window displays AERO-F field plots and lift/drag histories.
+Its Aerodynamics window displays AERO-F field plots and lift/drag coefficent histories.
 The flow solver is not compiled here: it is provided as a container image that GitHub
 builds from `docker/Dockerfile` (see [Flow solver (AERO-F)](#flow-solver-aero-f)).
 
@@ -248,8 +248,9 @@ chord, measured on the mesh. A case's decks are only written when the case is ne
 them to tune the case and run the same command again; each run first removes that
 simulation's previous outputs. `--np` sets the number of MPI ranks, and with it the number of
 subdomains: any number up to the CPUs Docker can use (by default all of them, up to 16). Results
-differ slightly between rank counts (on the cow mesh, by up to 0.003% in the steady forces and
-0.03% of the peak lift in the pitching run), so compare cases run with the same `--np`.
+differ slightly between rank counts (on the cow1 mesh, by up to 0.003% in the steady forces and
+0.03% of the peak lift in the pitching run). This is expected for unconverged simulations;
+compare cases run with the same `--np`.
 Forces are in `results.<simulation>/LiftandDrag.out`:
 columns iteration, time (a pseudo-time for `steady`), subcycles, Newton steps, then Lx, Ly,
 Lz, the force on the body in the free-stream axes (Lx: drag, along the free stream; Ly: lift,
@@ -261,8 +262,8 @@ include your user folder on Windows and macOS, but only your home folder on Linu
 repository there, or add its folder in Docker Desktop (Settings > Resources > File sharing).
 
 From Python: `run_aerof(mesh_path, project, 'pitching')` in `processing/aerof.py` runs
-everything and returns the paths of each simulation's Exodus file and force history. On a computer with the
-FRG's own AERO-F build (`~/frg/aero_env.sh`), `--native` uses it instead of Docker.
+everything and returns the paths of each simulation's Exodus file and force history. On a 
+computer with the FRG's own AERO-F build (`~/frg/aero_env.sh`), `--native` uses it instead of Docker.
 
 ## Folder layout
 
@@ -287,3 +288,22 @@ be 8-bit; transparent images are composited on white. The trailing edge is the
 rightmost point of the pixel outline, not a subpixel aerodynamic calculation, so
 mirror images whose trailing edge points left (the GUI's **Flip horizontally**) and
 rotate those drawn vertically. Pixel coordinates are not physical dimensions.
+
+## A note on physics and accuracy
+
+While AERO-F is more than capable of handling much more advanced flows at much higher fidelity,
+the focus of this project was not purely the physical accuracy of the solutions. In the interest
+of keeping the run time low, the [Euler equations](https://en.wikipedia.org/wiki/Euler_equations_(fluid_dynamics)), a more general set of governing equations, are
+used in place of the Navier-Stokes equations. The consequence of this assumption is that the
+simulated flow is *inviscid*, meaning the effect of viscosity (~2e-5 Pa*s for air) is not modeled
+in these flows. Other effects such as the compressibility of air *are* simulated. The results of
+this, in addition to quicker solutions, is that the lift (coefficient) is slightly higher, and the
+drag much lower ([paradoxically](https://en.wikipedia.org/wiki/D%27Alembert%27s_paradox) zero for a steady, incompressible flow). Despite this, the
+(*somewhat*) quick simulations are still a good qualitative illustration of aerodynamic performance
+and flow variables. Many important aerodynamic concepts, such as zero and non-zero lift for symmetric
+and cambered airfoils at zero angle of attack, respectively, are retained. This tool is meant to be
+an open-source entry point to simulating 2D flow with research-grade fidelity, and with a few changes
+in the input files and extra compute, can simulate so much more. With that in mind, we wish you joy 
+and success in simulating 2D flows! 
+
+*-the devs*

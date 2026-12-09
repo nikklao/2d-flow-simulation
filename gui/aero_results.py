@@ -12,7 +12,8 @@ from PySide6.QtWidgets import (
 )
 
 from processing.aero_visualization import (
-    associated_deck, associated_force_history, load_exodus_fields, load_force_history, load_inflow_angle,
+    associated_deck, associated_force_history, load_dynamic_pressure, load_exodus_fields, load_force_history,
+    load_inflow_angle,
 )
 
 
@@ -29,6 +30,7 @@ class AeroResultsWidget(QWidget):
         self.fields = None
         self.forces = None
         self.inflow_angle = None   # degrees, from the deck next to the loaded results; None if it was not found
+        self.reference_force = None   # N; lift and drag are divided by it to plot coefficients. None if not known
         self.triangulation = None
         self.field_levels = None
         self.plot_bounds = None
@@ -162,6 +164,11 @@ class AeroResultsWidget(QWidget):
             self.inflow_angle = None if deck is None else load_inflow_angle(deck)
         except (OSError, ValueError):
             self.inflow_angle = None
+        try:
+            dynamic_pressure = None if deck is None else load_dynamic_pressure(deck) # Dynamic pressure is needed to normalize lift and drag 
+        except (OSError, ValueError):                                                # to object size and inlet conditions
+            dynamic_pressure = None
+        self.reference_force = dynamic_pressure * fields['span'] if dynamic_pressure and fields['span'] else None
         self.forces = None
         selected_force_path = force_path or associated_force_history(path)
         force_status = 'Load a LiftandDrag.out file to show forces.' if selected_force_path is None else ''
@@ -253,16 +260,19 @@ class AeroResultsWidget(QWidget):
             axes.set_xlabel('x (m)', fontsize=9)
             axes.set_ylabel('y (m)', fontsize=9)
             axes.tick_params(labelsize=8)
-        force_axes.set_title('Lift and drag vs time', fontsize=11)
+        coefficients = self.reference_force is not None
+        scale = self.reference_force if coefficients else 1.0
+        force_axes.set_title('Lift and drag coefficients vs time' if coefficients else 'Lift and drag vs time',
+                             fontsize=11)
         self.force_axes = force_axes
         force_axes.set_xlabel('Time (s)', fontsize=9)
-        force_axes.set_ylabel('Force (N)', fontsize=9)
+        force_axes.set_ylabel('Coefficient' if coefficients else 'Force (N)', fontsize=9) # Use dimensional forces if reference force not available
         force_axes.tick_params(labelsize=8)
         force_axes.grid(True, color='#e8edf4', linewidth=0.8)
         if self.forces is not None:
-            force_axes.plot(self.forces['time'], self.forces['lift'], color='#2563eb',
+            force_axes.plot(self.forces['time'], self.forces['lift'] / scale, color='#2563eb', # Divide lift by reference force to normalize
                             linewidth=1.8, label='Lift')
-            force_axes.plot(self.forces['time'], self.forces['drag'], color='#e17b39',
+            force_axes.plot(self.forces['time'], self.forces['drag'] / scale, color='#e17b39',
                             linewidth=1.8, label='Drag')
             marker_time = self.forces['time'][-1] if len(fields['times']) == 1 else time
             force_axes.axvline(marker_time, color='#334155', linestyle='--',
