@@ -235,8 +235,7 @@ class EdgePointsApp(QMainWindow):
         self.velocity_box.setRange(0.01, 1000.0)
         self.velocity_box.setDecimals(2)
         self.velocity_box.setSingleStep(5.0)
-        # Mach 0.2 at the template's pressure and density is approximately 65.63 m/s.
-        self.velocity_box.setValue(65.63)
+        self.velocity_box.setValue(10) # Defaults to Mach 0.2 (~65.63 m/s) for CLI 
         self.velocity_box.setKeyboardTracking(False)
         self.velocity_box.setAccessibleName('Velocity in metres per second')
         self.velocity_box.setToolTip('Incoming flow speed in metres per second.')

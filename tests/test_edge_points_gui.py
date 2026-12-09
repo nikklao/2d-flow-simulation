@@ -357,7 +357,7 @@ class TestRunButton:
         self.wait_for_run()
         assert self.calls == [{'mesh_path': mesh_path, 'project': self.folder / 'results' / 'aerof',
                                'simulation': 'unsteady', 'ranks': None,
-                               'velocity': 65.63, 'angle_of_attack': 5.0}]
+                               'velocity': 10, 'angle_of_attack': 5.0}]
         assert finished == [result] and self.window.simulation is result
         assert self.window.aero_window.isVisible()
         assert self.window.tabs.currentWidget() is self.window.mesh_preview

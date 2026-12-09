@@ -56,10 +56,10 @@ python app/main.py
 ```
 
 **Velocity (m/s)** sets the incoming flow speed, and **Angle of attack (°)** sets its angle
-in the mesh plane. The defaults are 65.63 m/s and 5°. The selected values apply to each
-new run, including an existing case. For pitching, they also apply to the starting steady
-solution. Preset 1 changes the point count, simulation type, and CPU count; it keeps your
-velocity and angle choices.
+in the mesh plane. The defaults are 10 m/s (*or Mach 0.2 for the cli*) and 5°. The selected 
+values apply to each new run, including an existing case. For pitching, they also apply to 
+the starting steady solution. Preset 1 changes the point count, simulation type, and CPU count;
+it keeps your velocity and angle choices.
 
 To save your own preset, choose the five settings above, open **Preset**, and click
 **Save current settings…**. Enter a name. Saved presets include velocity and angle of
